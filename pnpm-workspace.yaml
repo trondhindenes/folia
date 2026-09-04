@@ -9,3 +9,7 @@ onlyBuiltDependencies:
   - esbuild
   - '@anthropic-ai/claude-agent-sdk'
   - electron-winstaller
+
+# This project tracks Electron and the Agent SDK on release day, so the
+# minimum-package-age guard some pnpm setups enable by default is switched off here.
+minimumReleaseAge: 0
