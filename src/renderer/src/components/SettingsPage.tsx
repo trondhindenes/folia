@@ -1,0 +1,216 @@
+import { useEffect, useState } from 'react'
+import { ArrowLeft, Download, RefreshCw } from 'lucide-react'
+import type { SearchServerState } from '@ai-chat-tool/protocol'
+import { useStore } from '../store'
+import { cx } from '../lib/format'
+
+const STATE_LABEL: Record<SearchServerState, string> = {
+  disabled: 'Disabled',
+  'not-installed': 'Binary not installed',
+  stopped: 'Stopped',
+  starting: 'Starting…',
+  running: 'Running',
+  error: 'Error'
+}
+
+const STATE_COLOR: Record<SearchServerState, string> = {
+  disabled: 'bg-gray-300',
+  'not-installed': 'bg-amber-400',
+  stopped: 'bg-gray-400',
+  starting: 'bg-amber-400 animate-pulse',
+  running: 'bg-emerald-500',
+  error: 'bg-red-500'
+}
+
+export function SettingsPage() {
+  const settings = useStore((s) => s.settings)
+  const status = useStore((s) => s.searchStatus)
+  const sync = useStore((s) => s.syncStatus)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const setView = useStore((s) => s.setView)
+  const setError = useStore((s) => s.setError)
+  const [port, setPort] = useState(String(settings?.search.port ?? 8108))
+  const [serverUrl, setServerUrl] = useState(settings?.server.url ?? '')
+  const [displayName, setDisplayName] = useState(settings?.server.name ?? '')
+  const [busy, setBusy] = useState<'download' | 'reindex' | null>(null)
+
+  useEffect(() => setPort(String(settings?.search.port ?? 8108)), [settings?.search.port])
+  useEffect(() => setServerUrl(settings?.server.url ?? ''), [settings?.server.url])
+  useEffect(() => setDisplayName(settings?.server.name ?? ''), [settings?.server.name])
+
+  if (!settings || !status) return null
+  const s = settings.search
+
+  async function run(kind: 'download' | 'reindex', fn: () => Promise<void>) {
+    setBusy(kind)
+    try {
+      await fn()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <main className="flex min-w-0 flex-1 flex-col bg-panel">
+      <div className="drag flex h-[52px] items-center gap-3 border-b border-line px-5">
+        <button onClick={() => setView('chat')} className="no-drag rounded-md p-1 text-muted hover:bg-paper hover:text-ink" title="Back">
+          <ArrowLeft size={16} />
+        </button>
+        <h1 className="text-[15px] font-semibold">Settings</h1>
+      </div>
+      <div className="scroll-thin flex-1 overflow-y-auto px-8 py-6">
+        <section className="mb-10 max-w-[640px]">
+          <h2 className="mb-1 text-base font-semibold">Collaboration server</h2>
+          <p className="mb-5 text-xs text-muted">
+            Prototype: no accounts and no access control. Every chat you share is visible to, and can be continued by, everyone
+            connected to the same server. Models still run on each person's own machine.
+          </p>
+          <Row label="Server URL" hint="Leave empty to work purely locally. Run one with `pnpm server` (http://localhost:8787).">
+            <input
+              value={serverUrl}
+              onChange={(e) => setServerUrl(e.target.value)}
+              onBlur={() => serverUrl.trim() !== (settings.server.url ?? '') && void updateSettings({ server: { url: serverUrl.trim() } })}
+              placeholder="http://localhost:8787"
+              className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+            />
+          </Row>
+          <Row label="Display name" hint="Shown next to your messages in shared chats.">
+            <input
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              onBlur={() => displayName.trim() && displayName !== settings.server.name && void updateSettings({ server: { name: displayName.trim() } })}
+              className="w-48 rounded-md border border-line bg-paper px-2 py-1 text-sm outline-none focus:border-accent"
+            />
+          </Row>
+          <Row label="Connection">
+            <div className="flex items-center gap-2 text-sm">
+              <span className={cx('inline-block h-2.5 w-2.5 rounded-full', !sync?.configured ? 'bg-gray-300' : sync.connected ? 'bg-emerald-500' : 'bg-amber-400 animate-pulse')} />
+              {!sync?.configured ? 'Not configured' : sync.connected ? 'Connected' : 'Connecting…'}
+            </div>
+          </Row>
+          {sync?.error && <Note tone="error">{sync.error}</Note>}
+        </section>
+
+        <section className="max-w-[640px]">
+          <h2 className="mb-1 text-base font-semibold">Search and indexing</h2>
+          <p className="mb-5 text-xs text-muted">
+            Full-text search across chats and artifacts, powered by a local Typesense server. Tags from chats and topics are
+            indexed alongside the content.
+          </p>
+
+          <Row label="Enable search and indexing" hint="Starts Typesense with the app and indexes every new turn and artifact.">
+            <Toggle checked={s.enabled} onChange={(enabled) => updateSettings({ search: { enabled } })} />
+          </Row>
+
+          <Row label="Runtime" hint="How the Typesense server is run.">
+            <select
+              value={s.runtime}
+              onChange={(e) => updateSettings({ search: { runtime: e.target.value as 'binary' } })}
+              className="rounded-md border border-line bg-paper px-2 py-1 text-sm outline-none"
+            >
+              <option value="binary">Binary (downloaded by the app)</option>
+              <option value="docker" disabled>
+                Docker (coming later)
+              </option>
+            </select>
+          </Row>
+
+          <Row
+            label="Typesense binary"
+            hint={status.binary.installed ? `Version ${status.binary.version} installed at ${status.binary.path}` : `Version ${status.binary.version} will be downloaded from dl.typesense.org.`}
+          >
+            {status.download.active ? (
+              <div className="w-40">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-line">
+                  <div className="h-full bg-accent transition-all" style={{ width: `${Math.round(status.download.progress * 100)}%` }} />
+                </div>
+                <div className="mt-1 text-right text-[11px] text-muted">{Math.round(status.download.progress * 100)}%</div>
+              </div>
+            ) : (
+              <button
+                onClick={() => run('download', () => window.api.search.download())}
+                disabled={busy !== null}
+                className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent disabled:opacity-40"
+              >
+                <Download size={14} /> {status.binary.installed ? 'Re-download' : 'Download'}
+              </button>
+            )}
+          </Row>
+          {status.download.error && <Note tone="error">{status.download.error}</Note>}
+
+          <Row label="Port" hint="Local port for the Typesense API. Change it if 8108 is taken.">
+            <input
+              value={port}
+              onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))}
+              onBlur={() => {
+                const n = Number(port)
+                if (n >= 1024 && n <= 65535 && n !== s.port) void updateSettings({ search: { port: n } })
+                else setPort(String(s.port))
+              }}
+              className="w-24 rounded-md border border-line bg-paper px-2 py-1 text-sm outline-none focus:border-accent"
+            />
+          </Row>
+
+          <Row label="Server status">
+            <div className="flex items-center gap-2 text-sm">
+              <span className={cx('inline-block h-2.5 w-2.5 rounded-full', STATE_COLOR[status.server])} />
+              {STATE_LABEL[status.server]}
+              {status.server === 'running' && <span className="text-muted">· {status.documents} documents indexed</span>}
+            </div>
+          </Row>
+          {status.error && <Note tone="error">{status.error}</Note>}
+
+          <Row label="Reindex everything" hint="Rebuilds the index from the database and artifact files. Use after enabling search on existing chats.">
+            <button
+              onClick={() => run('reindex', () => window.api.search.reindex())}
+              disabled={status.server !== 'running' || busy !== null || status.indexing}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent disabled:opacity-40"
+            >
+              <RefreshCw size={14} className={cx(status.indexing && 'animate-spin')} /> {status.indexing ? 'Indexing…' : 'Reindex'}
+            </button>
+          </Row>
+        </section>
+      </div>
+    </main>
+  )
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-6 border-b border-line py-3.5">
+      <div className="min-w-0">
+        <div className="text-sm font-medium">{label}</div>
+        {hint && <div className="mt-0.5 break-all text-xs text-muted">{hint}</div>}
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  )
+}
+
+function Note({ tone, children }: { tone: 'error' | 'info'; children: React.ReactNode }) {
+  return (
+    <div
+      className={cx(
+        'my-2 whitespace-pre-wrap rounded-md border px-3 py-2 text-xs',
+        tone === 'error' ? 'border-red-200 bg-red-50 text-red-700' : 'border-line bg-paper text-muted'
+      )}
+    >
+      {children}
+    </div>
+  )
+}
+
+function Toggle({ checked, onChange }: { checked: boolean; onChange(v: boolean): void }) {
+  return (
+    <button
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={cx('relative h-6 w-11 rounded-full transition-colors', checked ? 'bg-accent' : 'bg-line')}
+    >
+      <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all', checked ? 'left-[22px]' : 'left-0.5')} />
+    </button>
+  )
+}

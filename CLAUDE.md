@@ -1,0 +1,22 @@
+# AI Chat Tool
+
+Electron desktop client for AI chats and research. See README.md for concepts and layout.
+
+## Commands
+- `pnpm dev` – run with hot reload. `pnpm typecheck` – strict TS for main, renderer and server. `pnpm build` – production build to `out/`. `pnpm server` – sync server.
+
+## Conventions
+- `packages/protocol/src/types.ts` is the single contract between main and renderer; `sync.ts` next to it is the wire protocol with the server. Add new IPC methods there first, then implement in `src/main/ipc.ts` and list the method name in `src/preload/index.ts`.
+- Sharing: every write path on a chat that others should see (prompt, deltas, completion, artifacts, title/tags) must call the matching `SyncService` publish hook in `src/main/ipc.ts`. Remote events are applied by `SyncService` directly through the repos, never through IPC handlers, so they cannot loop back.
+- Server: `pnpm server`. It has no auth; keep it that way until identity is designed. Events are append-only; never mutate stored events, add new event types instead.
+- Main owns all data and model access. The renderer never touches the filesystem or the SDK.
+- Streaming replies: main emits `message:delta` then a final `message:updated`; the store applies both.
+- Per-turn instructions (topic system prompt) travel as `TurnInput.instructions`; the base prompt lives in `src/main/ai/claude-agent.ts`. Never persist composed prompts.
+- Model access goes through the `ChatProvider` interface in `src/main/ai/provider.ts`. Do not import the Agent SDK outside `src/main/ai/`.
+- Schema changes: append a new SQL string to `MIGRATIONS` in `src/main/db/index.ts`; never edit an existing one.
+- Tags are keywords (`value` empty); never put provenance or paths in tags, use `Chat.metadata`. Metadata is indexed via the `meta` field in `src/main/search/documents.ts`.
+- Artifacts are markdown files on disk plus an index row in SQLite; always go through `src/main/repos/artifacts.ts`.
+- Search: every write path that changes indexed content or denormalised fields (message complete, artifact write/delete, chat title/tags/topic, topic tags) must call the matching `SearchService` hook in `src/main/ipc.ts`. The service is a no-op when search is disabled.
+- Typesense version is pinned in `src/main/search/typesense-binary.ts`; the collection name carries a schema version suffix. Bump it when the schema changes.
+- Slash commands are declared in `src/renderer/src/lib/commands.ts` and handled in `CommandPopup.tsx`. Add new ones there; keep the heavy lifting in main.
+- Auth is the user's Claude Code login. `ANTHROPIC_API_KEY` is intentionally not required.

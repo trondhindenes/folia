@@ -1,0 +1,24 @@
+{
+  "name": "@ai-chat-tool/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sync server: per-chat event log, blob store and WebSocket fan-out",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ai-chat-tool/protocol": "workspace:*",
+    "better-sqlite3": "^13.0.3",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,331 @@
+// Domain model shared between main, preload and renderer.
+// This is also the contract the future server API will expose.
+
+export type ModelId = 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5'
+
+export interface ModelInfo {
+  id: ModelId
+  label: string
+  description: string
+}
+
+export const MODELS: ModelInfo[] = [
+  { id: 'claude-opus-5', label: 'Opus 5', description: 'Most capable, best for research' },
+  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Fast and capable' },
+  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Fastest, cheapest' }
+]
+
+export const DEFAULT_MODEL: ModelId = 'claude-opus-5'
+
+/**
+ * A tag is a keyword. `value` is empty for plain keywords; the optional
+ * key=value form exists for the few structured dimensions that need it.
+ */
+export interface Tag {
+  key: string
+  value: string
+}
+
+export function tagLabel(t: Tag): string {
+  return t.value ? `${t.key}=${t.value}` : t.key
+}
+
+/** Parse "keyword" or "key=value" typed by a user. */
+export function parseTag(raw: string): Tag | null {
+  const text = raw.trim().replace(/^#/, '')
+  if (!text) return null
+  const i = text.indexOf('=')
+  if (i <= 0) return { key: text, value: '' }
+  return { key: text.slice(0, i).trim(), value: text.slice(i + 1).trim() }
+}
+
+/** Machine-readable properties of a chat (import origin, paths). Not tags. */
+export type ChatMetadata = Record<string, string>
+
+export interface Topic {
+  id: string
+  name: string
+  description: string
+  /** Extra instructions prepended to the assistant's system prompt for every chat in this topic. */
+  systemPrompt: string
+  tags: Tag[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface Chat {
+  id: string
+  topicId: string | null
+  title: string
+  model: ModelId
+  /** Provider-specific session handle (Agent SDK session id). */
+  providerSessionId: string | null
+  /** Working directory for the provider session. Null means the chat's own data folder. */
+  workingDir: string | null
+  /** Set when the chat is published to the sync server. */
+  sharedAt: string | null
+  metadata: ChatMetadata
+  tags: Tag[]
+  /** Tags inherited from the containing topic. Read-only on the chat. */
+  inheritedTags: Tag[]
+  createdAt: string
+  updatedAt: string
+}
+
+export type MessageRole = 'user' | 'assistant'
+
+export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+
+/** An image pasted into the composer, sent with the next message. */
+export interface ImageAttachment {
+  name: string
+  mediaType: ImageMediaType
+  /** Base64 without a data: prefix. */
+  data: string
+}
+
+/** An image stored with a message. Served to the renderer via attachment://<chatId>/<file>. */
+export interface StoredImage {
+  name: string
+  mediaType: ImageMediaType
+  file: string
+}
+
+export function attachmentUrl(chatId: string, file: string): string {
+  return `attachment://${chatId}/${encodeURIComponent(file)}`
+}
+
+export interface MessageMeta {
+  /** Artifact names written by the assistant during this turn. */
+  artifacts?: string[]
+  /** Images the user attached to this message. */
+  images?: StoredImage[]
+  /** Display name of the person who wrote a user message in a shared chat. */
+  author?: string
+  /** True when the message was produced on another client and synced in. */
+  remote?: boolean
+  costUsd?: number
+  model?: string
+}
+
+export interface Message {
+  id: string
+  chatId: string
+  role: MessageRole
+  content: string
+  status: 'streaming' | 'complete' | 'error'
+  error: string | null
+  meta: MessageMeta
+  createdAt: string
+}
+
+export type ArtifactKind = 'markdown'
+
+export interface Artifact {
+  id: string
+  chatId: string
+  /** File name including extension, unique per chat. */
+  name: string
+  kind: ArtifactKind
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ArtifactWithContent extends Artifact {
+  content: string
+}
+
+export const SUMMARY_ARTIFACT_NAME = 'SUMMARY.md'
+
+// ---- Settings and search ------------------------------------------------
+
+export type SearchRuntime = 'binary' | 'docker'
+
+export interface SearchSettings {
+  enabled: boolean
+  runtime: SearchRuntime
+  port: number
+  apiKey: string
+}
+
+export interface ServerSettings {
+  /** Base URL of the sync server, empty when not configured. */
+  url: string
+  /** Display name shown to other participants. */
+  name: string
+  /** Stable id of this installation; the server echoes it on our own events. */
+  clientId: string
+}
+
+export interface Settings {
+  search: SearchSettings
+  server: ServerSettings
+}
+
+export interface SyncStatus {
+  configured: boolean
+  connected: boolean
+  url: string
+  name: string
+  error: string | null
+}
+
+export type SearchServerState = 'disabled' | 'not-installed' | 'stopped' | 'starting' | 'running' | 'error'
+
+export interface SearchStatus {
+  enabled: boolean
+  runtime: SearchRuntime
+  port: number
+  binary: { installed: boolean; version: string; path: string | null }
+  download: { active: boolean; progress: number; error: string | null }
+  server: SearchServerState
+  error: string | null
+  documents: number
+  indexing: boolean
+}
+
+export type SearchKind = 'message' | 'artifact'
+
+export interface SearchQuery {
+  q: string
+  tags?: string[]
+  kind?: SearchKind | null
+  limit?: number
+}
+
+export interface SearchHit {
+  id: string
+  kind: SearchKind
+  chatId: string
+  chatTitle: string
+  topicName: string | null
+  artifactName: string | null
+  role: MessageRole | null
+  /** Snippet with <mark> tags around matches. */
+  snippet: string
+  tags: string[]
+  createdAt: string
+}
+
+export interface SearchResult {
+  hits: SearchHit[]
+  found: number
+  tagFacets: { value: string; count: number }[]
+}
+
+// ---- IPC contract -------------------------------------------------------
+
+export interface CreateChatInput {
+  topicId?: string | null
+  model?: ModelId
+  title?: string
+}
+
+export interface UpdateChatInput {
+  title?: string
+  topicId?: string | null
+  model?: ModelId
+  tags?: Tag[]
+}
+
+export interface CreateTopicInput {
+  name: string
+  description?: string
+  systemPrompt?: string
+  tags?: Tag[]
+}
+
+export interface UpdateTopicInput {
+  name?: string
+  description?: string
+  systemPrompt?: string
+  tags?: Tag[]
+}
+
+export interface SendMessageInput {
+  chatId: string
+  text: string
+  images?: ImageAttachment[]
+}
+
+/** A session from the local Claude Code session catalog (~/.claude/projects). */
+export interface ClaudeSessionInfo {
+  id: string
+  title: string
+  cwd: string | null
+  lastModified: string
+  createdAt: string | null
+  sizeBytes: number | null
+}
+
+export interface ImportClaudeSessionInput {
+  sessionId: string
+  topicId?: string | null
+}
+
+export interface AppInfo {
+  dataDir: string
+  version: string
+}
+
+/** Request/response API exposed to the renderer. */
+export interface Api {
+  app: {
+    info(): Promise<AppInfo>
+  }
+  topics: {
+    list(): Promise<Topic[]>
+    create(input: CreateTopicInput): Promise<Topic>
+    update(id: string, input: UpdateTopicInput): Promise<Topic>
+    remove(id: string): Promise<void>
+  }
+  chats: {
+    list(): Promise<Chat[]>
+    get(id: string): Promise<Chat | null>
+    create(input: CreateChatInput): Promise<Chat>
+    update(id: string, input: UpdateChatInput): Promise<Chat>
+    remove(id: string): Promise<void>
+    messages(chatId: string): Promise<Message[]>
+    send(input: SendMessageInput): Promise<{ userMessage: Message; assistantMessage: Message }>
+    cancel(chatId: string): Promise<void>
+    summarize(chatId: string): Promise<Artifact>
+    /** Publish a chat to the sync server; everyone connected can see and take part. */
+    share(chatId: string): Promise<Chat>
+  }
+  settings: {
+    get(): Promise<Settings>
+    update(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings> }): Promise<Settings>
+  }
+  sync: {
+    status(): Promise<SyncStatus>
+  }
+  search: {
+    status(): Promise<SearchStatus>
+    download(): Promise<void>
+    reindex(): Promise<void>
+    query(input: SearchQuery): Promise<SearchResult>
+  }
+  claudeSessions: {
+    list(input: { q?: string; limit?: number }): Promise<{ sessions: ClaudeSessionInfo[]; total: number }>
+    import(input: ImportClaudeSessionInput): Promise<Chat>
+  }
+  artifacts: {
+    list(chatId: string): Promise<Artifact[]>
+    read(chatId: string, name: string): Promise<ArtifactWithContent | null>
+    write(chatId: string, name: string, content: string): Promise<Artifact>
+    remove(chatId: string, name: string): Promise<void>
+    revealInFinder(chatId: string, name: string): Promise<void>
+  }
+}
+
+/** Push events from main to renderer. */
+export interface Events {
+  'message:delta': { chatId: string; messageId: string; text: string }
+  'message:updated': { message: Message }
+  'chat:updated': { chat: Chat }
+  'artifacts:changed': { chatId: string }
+  'search:status': { status: SearchStatus }
+  'sync:status': { status: SyncStatus }
+}
+
+export type EventName = keyof Events

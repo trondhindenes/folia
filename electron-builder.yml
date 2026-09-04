@@ -1,0 +1,19 @@
+appId: com.hindenes.ai-chat-tool
+productName: AI Chat Tool
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - "**/*.node"
+  - node_modules/@anthropic-ai/claude-agent-sdk*/**
+npmRebuild: false
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dir
+      arch: arm64
+  hardenedRuntime: false
+  identity: null

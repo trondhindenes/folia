@@ -1,0 +1,164 @@
+import { useMemo, useState } from 'react'
+import { ChevronDown, ChevronRight, FolderPlus, MessageSquarePlus, Search, Settings, Settings2, Trash2, Users } from 'lucide-react'
+import { tagLabel, type Chat, type Topic } from '@ai-chat-tool/protocol'
+import { useStore } from '../store'
+import { cx, relativeTime } from '../lib/format'
+import { TopicDialog } from './TopicDialog'
+
+export function Sidebar() {
+  const topics = useStore((s) => s.topics)
+  const chats = useStore((s) => s.chats)
+  const selectedChatId = useStore((s) => s.selectedChatId)
+  const selectChat = useStore((s) => s.selectChat)
+  const newChat = useStore((s) => s.newChat)
+  const removeChat = useStore((s) => s.removeChat)
+  const setView = useStore((s) => s.setView)
+  const view = useStore((s) => s.view)
+  const openSearch = useStore((s) => s.openSearch)
+  const searchStatus = useStore((s) => s.searchStatus)
+  const [filter, setFilter] = useState('')
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const topicDialog = useStore((s) => s.topicDialog)
+  const openTopicDialog = useStore((s) => s.openTopicDialog)
+
+  const q = filter.trim().toLowerCase()
+  const visible = useMemo(
+    () =>
+      chats.filter((c) => {
+        if (!q) return true
+        const tagText = [...c.tags, ...c.inheritedTags].map(tagLabel).join(' ')
+        return c.title.toLowerCase().includes(q) || tagText.toLowerCase().includes(q)
+      }),
+    [chats, q]
+  )
+  const byTopic = useMemo(() => {
+    const m = new Map<string | null, Chat[]>()
+    for (const c of visible) {
+      const list = m.get(c.topicId) ?? []
+      list.push(c)
+      m.set(c.topicId, list)
+    }
+    return m
+  }, [visible])
+
+  function ChatRow({ chat }: { chat: Chat }) {
+    const active = chat.id === selectedChatId
+    return (
+      <div
+        onClick={() => selectChat(chat.id)}
+        className={cx(
+          'group flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[13px]',
+          active ? 'bg-panel shadow-sm' : 'hover:bg-black/[0.04]'
+        )}
+      >
+        {chat.sharedAt && <Users size={12} className="shrink-0 text-accent" />}
+        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+        <span className="text-[11px] text-muted group-hover:hidden">{relativeTime(chat.updatedAt)}</span>
+        <button
+          onClick={(e) => {
+            e.stopPropagation()
+            if (confirm(`Delete "${chat.title}" and its artifacts?`)) void removeChat(chat.id)
+          }}
+          className="hidden text-muted hover:text-red-600 group-hover:block"
+          aria-label="Delete chat"
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+    )
+  }
+
+  function Section({ topic, list }: { topic: Topic | null; list: Chat[] }) {
+    const key = topic?.id ?? '__none'
+    const isCollapsed = !!collapsed[key]
+    return (
+      <div className="mb-2">
+        <div className="group flex items-center gap-1 px-1 py-1 text-xs font-medium uppercase tracking-wide text-muted">
+          <button onClick={() => setCollapsed((c) => ({ ...c, [key]: !isCollapsed }))} className="flex items-center gap-1">
+            {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+            <span className="truncate">{topic ? topic.name : 'No topic'}</span>
+          </button>
+          <span className="ml-1 text-[10px] text-muted/70">{list.length}</span>
+          <span className="flex-1" />
+          {topic && (
+            <button
+              onClick={() => openTopicDialog(topic.id)}
+              className="hidden text-muted hover:text-ink group-hover:block"
+              title="Topic settings"
+            >
+              <Settings2 size={13} />
+            </button>
+          )}
+          <button
+            onClick={() => newChat(topic?.id ?? null)}
+            className="hidden text-muted hover:text-ink group-hover:block"
+            title="New chat here"
+          >
+            <MessageSquarePlus size={13} />
+          </button>
+        </div>
+        {!isCollapsed && (
+          <div className="space-y-0.5">
+            {list.map((c) => <ChatRow key={c.id} chat={c} />)}
+            {list.length === 0 && <div className="px-2 py-1 text-xs text-muted/70">Empty</div>}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-line bg-paper">
+      <div className="drag flex h-[52px] shrink-0 items-end px-3 pb-2 pl-[84px]">
+        <span className="text-xs font-semibold tracking-wide text-muted">CHATS</span>
+      </div>
+      <div className="no-drag flex items-center gap-1 px-3 pb-2">
+        <div className="flex flex-1 items-center gap-1.5 rounded-md border border-line bg-panel px-2 py-1">
+          <Search size={13} className="text-muted" />
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter by title or tag"
+            className="w-full bg-transparent text-xs outline-none"
+          />
+        </div>
+        <button onClick={() => newChat()} className="rounded-md p-1.5 text-muted hover:bg-black/[0.05] hover:text-ink" title="New chat">
+          <MessageSquarePlus size={16} />
+        </button>
+        <button onClick={() => openTopicDialog('new')} className="rounded-md p-1.5 text-muted hover:bg-black/[0.05] hover:text-ink" title="New topic">
+          <FolderPlus size={16} />
+        </button>
+      </div>
+      <div className="scroll-thin no-drag flex-1 overflow-y-auto px-2 pb-3">
+        {topics.map((t) => <Section key={t.id} topic={t} list={byTopic.get(t.id) ?? []} />)}
+        <Section topic={null} list={byTopic.get(null) ?? []} />
+      </div>
+      <div className="no-drag flex items-center gap-1 border-t border-line px-3 py-2">
+        <button
+          onClick={openSearch}
+          className="flex flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-black/[0.05] hover:text-ink"
+          title="Search chats and artifacts"
+        >
+          <Search size={14} />
+          <span className="flex-1 text-left">Search</span>
+          <span className={cx('h-1.5 w-1.5 rounded-full', searchStatus?.server === 'running' ? 'bg-emerald-500' : 'bg-line')} />
+          <kbd className="rounded border border-line px-1 text-[10px]">⌘K</kbd>
+        </button>
+        <button
+          onClick={() => setView(view === 'settings' ? 'chat' : 'settings')}
+          className={cx('rounded-md p-1.5 hover:bg-black/[0.05]', view === 'settings' ? 'text-accent' : 'text-muted hover:text-ink')}
+          title="Settings"
+        >
+          <Settings size={16} />
+        </button>
+      </div>
+      {topicDialog !== null && (
+        <TopicDialog
+          key={topicDialog}
+          topic={topicDialog === 'new' ? undefined : topics.find((t) => t.id === topicDialog)}
+          onClose={() => openTopicDialog(null)}
+        />
+      )}
+    </aside>
+  )
+}

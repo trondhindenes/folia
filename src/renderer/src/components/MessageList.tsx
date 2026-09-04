@@ -1,0 +1,120 @@
+import { useEffect, useRef, useState } from 'react'
+import { AlertCircle, ArrowDown, FileText } from 'lucide-react'
+import type { Message } from '@ai-chat-tool/protocol'
+import { Markdown } from './Markdown'
+import { MessageImages } from './MessageImages'
+import { useStore } from '../store'
+
+export function MessageList({ messages }: { messages: Message[] }) {
+  const openArtifact = useStore((s) => s.openArtifact)
+  const scroller = useRef<HTMLDivElement>(null)
+  // Follow the stream only while the reader is at the bottom. Scrolling up
+  // detaches; a new user message or the jump button re-attaches.
+  const stick = useRef(true)
+  const [detached, setDetached] = useState(false)
+  const last = messages[messages.length - 1]
+  const streaming = last?.status === 'streaming'
+  const chatId = last?.chatId
+
+  function scrollToBottom() {
+    const el = scroller.current
+    if (el) el.scrollTop = el.scrollHeight
+    stick.current = true
+    setDetached(false)
+  }
+
+  function onScroll() {
+    const el = scroller.current
+    if (!el) return
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    stick.current = atBottom
+    setDetached(!atBottom)
+  }
+
+  // Switching chats or sending a message always lands at the bottom.
+  useEffect(() => {
+    stick.current = true
+    scrollToBottom()
+  }, [chatId, messages.length])
+
+  // Streaming content: only follow if still attached.
+  useEffect(() => {
+    if (stick.current) {
+      const el = scroller.current
+      if (el) el.scrollTop = el.scrollHeight
+    }
+  }, [last?.content.length])
+
+  if (messages.length === 0) {
+    return (
+      <div className="flex flex-1 items-center justify-center text-sm text-muted">
+        Start the conversation below. Ask for a document and it will appear as an artifact.
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={scroller} onScroll={onScroll} className="scroll-thin flex-1 overflow-y-auto px-6 py-6">
+      <div className="mx-auto max-w-[760px] space-y-6">
+        {messages.map((m) => (
+          <div key={m.id} className={m.role === 'user' ? 'flex justify-end' : ''}>
+            {m.role === 'user' ? (
+              <div className="max-w-[80%]">
+                {m.meta.author && <div className="mb-1 text-right text-[11px] font-medium text-muted">{m.meta.author}</div>}
+                {m.meta.images && <MessageImages chatId={m.chatId} images={m.meta.images} />}
+                {m.content && (
+                  <div className="whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink px-4 py-2.5 text-[14px] leading-relaxed text-white">
+                    {m.content}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-[14.5px]">
+                {m.content ? (
+                  <Markdown>{m.content}</Markdown>
+                ) : m.status === 'streaming' ? (
+                  <span className="inline-block h-4 w-2 animate-pulse rounded-sm bg-accent/60" />
+                ) : null}
+                {m.status === 'streaming' && m.content && (
+                  <span className="ml-0.5 inline-block h-4 w-2 animate-pulse rounded-sm bg-accent/60 align-text-bottom" />
+                )}
+                {m.status === 'streaming' && m.meta.remote && (
+                  <div className="mt-1 text-[11px] text-muted">Claude is replying to {m.meta.author ?? 'someone else'}…</div>
+                )}
+                {m.status === 'error' && (
+                  <div className="mt-2 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                    <span>{m.error}</span>
+                  </div>
+                )}
+                {m.meta.artifacts && m.meta.artifacts.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {[...new Set(m.meta.artifacts)].map((name) => (
+                      <button
+                        key={name}
+                        onClick={() => openArtifact(name)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 py-1 text-xs hover:border-accent hover:text-accent"
+                      >
+                        <FileText size={13} /> {name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+      {detached && (
+        <button
+          onClick={scrollToBottom}
+          className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-panel px-3 py-1.5 text-xs shadow-lg hover:border-accent hover:text-accent"
+        >
+          <ArrowDown size={13} /> {streaming ? 'Follow output' : 'Jump to latest'}
+        </button>
+      )}
+    </div>
+  )
+}

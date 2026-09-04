@@ -1,0 +1,152 @@
+import { useEffect, useState } from 'react'
+import { BookOpen, FileText, Info, PanelRight, ScrollText, Share2, Sparkles, Users } from 'lucide-react'
+import type { Chat } from '@ai-chat-tool/protocol'
+import { MODELS } from '@ai-chat-tool/protocol'
+import { useStore } from '../store'
+import { TagEditor } from './TagEditor'
+import { cx } from '../lib/format'
+
+export function ChatHeader({ chat }: { chat: Chat }) {
+  const topics = useStore((s) => s.topics)
+  const updateChat = useStore((s) => s.updateChat)
+  const summarize = useStore((s) => s.summarize)
+  const summarizing = useStore((s) => s.summarizing)
+  const toggleArtifactPanel = useStore((s) => s.toggleArtifactPanel)
+  const artifactPanelOpen = useStore((s) => s.artifactPanelOpen)
+  const artifactCount = useStore((s) => s.artifacts[chat.id]?.length ?? 0)
+  const messageCount = useStore((s) => s.messages[chat.id]?.length ?? 0)
+  const openTopicDialog = useStore((s) => s.openTopicDialog)
+  const enterReading = useStore((s) => s.enterReading)
+  const shareChat = useStore((s) => s.shareChat)
+  const syncStatus = useStore((s) => s.syncStatus)
+  const topic = topics.find((t) => t.id === chat.topicId)
+  const hasInstructions = !!topic?.systemPrompt.trim()
+  const [title, setTitle] = useState(chat.title)
+  const [showInfo, setShowInfo] = useState(false)
+  useEffect(() => setTitle(chat.title), [chat.title])
+  useEffect(() => setShowInfo(false), [chat.id])
+
+  const info: [string, string][] = [
+    ...Object.entries(chat.metadata),
+    ['created', new Date(chat.createdAt).toLocaleString()],
+    ['updated', new Date(chat.updatedAt).toLocaleString()],
+    ...(chat.workingDir ? [['working dir', chat.workingDir] as [string, string]] : []),
+    ['chat id', chat.id]
+  ]
+
+  return (
+    <header className="border-b border-line bg-panel">
+      <div className="drag flex h-[52px] items-center gap-3 px-5">
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => title.trim() && title !== chat.title && updateChat(chat.id, { title })}
+          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+          className="no-drag min-w-0 flex-1 bg-transparent text-[15px] font-semibold outline-none"
+        />
+        <select
+          value={chat.topicId ?? ''}
+          onChange={(e) => updateChat(chat.id, { topicId: e.target.value || null })}
+          className="no-drag rounded-md border border-line bg-paper px-2 py-1 text-xs text-muted outline-none"
+        >
+          <option value="">No topic</option>
+          {topics.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={chat.model}
+          onChange={(e) => updateChat(chat.id, { model: e.target.value as Chat['model'] })}
+          className="no-drag rounded-md border border-line bg-paper px-2 py-1 text-xs text-muted outline-none"
+          title="Model"
+        >
+          {MODELS.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <button
+          onClick={() => summarize()}
+          disabled={summarizing || messageCount < 2}
+          className="no-drag inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-xs text-ink hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-ink"
+          title="Generate SUMMARY.md from this chat"
+        >
+          <Sparkles size={13} className={cx(summarizing && 'animate-pulse')} />
+          {summarizing ? 'Summarizing…' : 'Summarize'}
+        </button>
+        {chat.sharedAt ? (
+          <span
+            className="no-drag inline-flex items-center gap-1.5 rounded-md border border-accent bg-accent-soft px-2.5 py-1 text-xs text-accent"
+            title={`Shared on ${syncStatus?.url ?? 'the sync server'} since ${new Date(chat.sharedAt).toLocaleString()}`}
+          >
+            <Users size={13} /> Shared
+          </span>
+        ) : (
+          <button
+            onClick={() => shareChat(chat.id)}
+            disabled={!syncStatus?.connected}
+            className="no-drag inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-muted"
+            title={syncStatus?.connected ? 'Publish this chat to the sync server' : 'Connect to a sync server in Settings to share'}
+          >
+            <Share2 size={13} /> Share
+          </button>
+        )}
+        <button
+          onClick={() => enterReading({ kind: 'chat' })}
+          disabled={messageCount === 0}
+          className="no-drag rounded-md border border-line bg-paper p-1.5 text-muted hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-muted"
+          title="Reading mode (Esc to exit)"
+        >
+          <BookOpen size={14} />
+        </button>
+        <button
+          onClick={toggleArtifactPanel}
+          className={cx(
+            'no-drag inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs',
+            artifactPanelOpen ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-paper text-muted hover:text-ink'
+          )}
+          title="Toggle artifacts"
+        >
+          <FileText size={13} /> {artifactCount} <PanelRight size={13} />
+        </button>
+      </div>
+      <div className="relative flex items-start gap-2 px-5 pb-2.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          <TagEditor tags={chat.tags} inherited={chat.inheritedTags} onChange={(tags) => updateChat(chat.id, { tags })} />
+          {hasInstructions && topic && (
+            <button
+              onClick={() => openTopicDialog(topic.id)}
+              className="inline-flex items-center gap-1 rounded-full border border-dashed border-accent/50 bg-accent-soft px-2 py-0.5 text-xs text-accent"
+              title={topic.systemPrompt}
+            >
+              <ScrollText size={11} /> topic prompt
+            </button>
+          )}
+        </div>
+        <button
+          onClick={() => setShowInfo((v) => !v)}
+          className={cx('shrink-0 rounded-md p-0.5', showInfo ? 'text-accent' : 'text-muted hover:text-ink')}
+          title="Chat properties"
+        >
+          <Info size={15} />
+        </button>
+        {showInfo && (
+          <div className="absolute right-4 top-7 z-30 w-[420px] rounded-lg border border-line bg-panel p-3 text-xs shadow-xl">
+            <div className="mb-2 font-medium">Properties</div>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+              {info.map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-muted">{k}</dt>
+                  <dd className="min-w-0 select-text break-all font-mono text-[11px]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        )}
+      </div>
+    </header>
+  )
+}

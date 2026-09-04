@@ -1,0 +1,417 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type {
+  BlobRef,
+  Chat,
+  Envelope,
+  Events,
+  ImageAttachment,
+  ImageMediaType,
+  Message,
+  RelayEnvelope,
+  SharedChatSnapshot,
+  StoredImage,
+  SyncEvent,
+  SyncStatus,
+  WsServerMessage
+} from '@ai-chat-tool/protocol'
+import type { Db } from '../db'
+import type { SettingsStore } from '../settings'
+import type { SearchService } from '../search/service'
+import * as chats from '../repos/chats'
+import * as messages from '../repos/messages'
+import * as artifacts from '../repos/artifacts'
+import * as topics from '../repos/topics'
+import { attachmentsDir } from '../storage/paths'
+import { SyncClient } from './client'
+
+type Emit = <E extends keyof Events>(event: E, payload: Events[E]) => void
+
+const EXT: Record<ImageMediaType, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
+
+/**
+ * Keeps shared chats in step with the sync server. Local writes to shared
+ * chats are published as events; incoming events are applied straight to the
+ * repositories and surfaced to the renderer through the usual events, so the
+ * UI does not distinguish local from remote changes.
+ */
+export class SyncService {
+  private client: SyncClient | null = null
+  private status: SyncStatus
+  private deltaBuffers = new Map<string, { turnId: string; text: string; timer: NodeJS.Timeout | null }>()
+  private catchingUp = new Set<string>()
+
+  constructor(
+    private readonly db: Db,
+    private readonly settings: SettingsStore,
+    private readonly search: SearchService,
+    private readonly emit: Emit
+  ) {
+    const s = settings.get().server
+    this.status = { configured: !!s.url, connected: false, url: s.url, name: s.name, error: null }
+  }
+
+  getStatus(): SyncStatus {
+    return { ...this.status }
+  }
+
+  private patch(p: Partial<SyncStatus>): void {
+    this.status = { ...this.status, ...p }
+    this.emit('sync:status', { status: this.getStatus() })
+  }
+
+  private get myName(): string {
+    return this.settings.get().server.name || 'me'
+  }
+
+  /** (Re)connect according to settings. Safe to call repeatedly. */
+  apply(): void {
+    const s = this.settings.get().server
+    const url = s.url.trim()
+    if (this.client && this.client.baseUrl === url) return
+    this.client?.close()
+    this.client = null
+    this.patch({ configured: !!url, connected: false, url, name: s.name, error: null })
+    if (!url) return
+    const client = new SyncClient(url, s.clientId, {
+      onOpen: () => {
+        this.patch({ connected: true, error: null })
+        void this.catchUpAll()
+      },
+      onClose: (reason) => this.patch({ connected: false, error: reason }),
+      onMessage: (msg) => this.onMessage(msg)
+    })
+    this.client = client
+    client.subscribe(chats.listSharedChats(this.db).map((c) => c.id))
+    client.connect()
+  }
+
+  stop(): void {
+    this.client?.close()
+    this.client = null
+  }
+
+  isShared(chatId: string): boolean {
+    return chats.getChat(this.db, chatId)?.sharedAt !== null
+  }
+
+  // ---- outgoing --------------------------------------------------------
+
+  private snapshot(chat: Chat): SharedChatSnapshot {
+    const topic = chat.topicId ? topics.getTopic(this.db, chat.topicId) : null
+    return {
+      chatId: chat.id,
+      title: chat.title,
+      model: chat.model,
+      tags: chat.tags,
+      topicName: topic?.name ?? null,
+      systemPrompt: topic?.systemPrompt ?? ''
+    }
+  }
+
+  private async post(chatId: string, event: SyncEvent): Promise<void> {
+    if (!this.client) throw new Error('No sync server configured')
+    try {
+      await this.client.postEvent(chatId, event)
+    } catch (err) {
+      this.patch({ error: (err as Error).message })
+      throw err
+    }
+  }
+
+  /** Publish an existing chat: snapshot, then its history and artifacts as turns. */
+  async share(chatId: string): Promise<Chat> {
+    const chat = chats.getChat(this.db, chatId)
+    if (!chat) throw new Error('Chat not found')
+    if (!this.client) throw new Error('Configure a sync server in Settings first')
+    if (chat.sharedAt) return chat
+    await this.post(chatId, { type: 'chat.upsert', chat: this.snapshot(chat) })
+    const history = messages.listMessages(this.db, chatId)
+    for (let i = 0; i < history.length; i++) {
+      const m = history[i]
+      if (m.status !== 'complete' && m.status !== 'error') continue
+      if (m.role === 'user') {
+        const next = history[i + 1]
+        const replyId = next?.role === 'assistant' ? next.id : randomUUID()
+        await this.post(chatId, {
+          type: 'turn.prompt',
+          turnId: m.id,
+          messageId: m.id,
+          replyId,
+          author: m.meta.author ?? this.myName,
+          text: m.content,
+          images: await this.uploadStored(chatId, m.meta.images ?? []),
+          createdAt: m.createdAt
+        })
+      } else {
+        const prev = history[i - 1]
+        await this.post(chatId, {
+          type: 'turn.complete',
+          turnId: prev?.role === 'user' ? prev.id : m.id,
+          replyId: m.id,
+          content: m.content,
+          artifacts: m.meta.artifacts ?? [],
+          error: m.error,
+          createdAt: m.createdAt
+        })
+      }
+    }
+    for (const a of artifacts.listArtifacts(this.db, chatId)) {
+      const full = artifacts.readArtifact(this.db, chatId, a.name)
+      if (full) await this.post(chatId, { type: 'artifact.write', name: a.name, content: full.content, author: this.myName, updatedAt: a.updatedAt })
+    }
+    chats.setShared(this.db, chatId, new Date().toISOString())
+    this.client.subscribe([chatId])
+    const updated = chats.getChat(this.db, chatId)!
+    this.emit('chat:updated', { chat: updated })
+    return updated
+  }
+
+  private async uploadStored(chatId: string, images: StoredImage[]): Promise<BlobRef[]> {
+    const out: BlobRef[] = []
+    for (const img of images) {
+      const file = join(attachmentsDir(chatId), img.file)
+      if (!existsSync(file) || !this.client) continue
+      out.push({ hash: await this.client.putBlob(readFileSync(file), img.mediaType), mediaType: img.mediaType, name: img.name })
+    }
+    return out
+  }
+
+  publishChat(chatId: string): void {
+    const chat = chats.getChat(this.db, chatId)
+    if (!chat?.sharedAt || !this.client) return
+    void this.post(chatId, { type: 'chat.upsert', chat: this.snapshot(chat) }).catch(() => {})
+  }
+
+  async publishPrompt(chat: Chat, userMessage: Message, replyId: string, images: ImageAttachment[]): Promise<void> {
+    if (!chat.sharedAt || !this.client) return
+    const refs: BlobRef[] = []
+    for (const img of images) {
+      refs.push({ hash: await this.client.putBlob(Buffer.from(img.data, 'base64'), img.mediaType), mediaType: img.mediaType, name: img.name })
+    }
+    await this.post(chat.id, {
+      type: 'turn.prompt',
+      turnId: userMessage.id,
+      messageId: userMessage.id,
+      replyId,
+      author: this.myName,
+      text: userMessage.content,
+      images: refs,
+      createdAt: userMessage.createdAt
+    })
+  }
+
+  /** Deltas are batched (~100ms) and relayed, never persisted. */
+  publishDelta(chatId: string, turnId: string, replyId: string, text: string): void {
+    if (!this.client || !this.isShared(chatId)) return
+    const buf = this.deltaBuffers.get(replyId) ?? { turnId, text: '', timer: null }
+    buf.text += text
+    if (!buf.timer) {
+      buf.timer = setTimeout(() => {
+        const pending = buf.text
+        buf.text = ''
+        buf.timer = null
+        if (pending) void this.client?.relay(chatId, { type: 'turn.delta', turnId, replyId, text: pending }).catch(() => {})
+      }, 100)
+    }
+    this.deltaBuffers.set(replyId, buf)
+  }
+
+  async publishComplete(chatId: string, turnId: string, reply: Message): Promise<void> {
+    const buf = this.deltaBuffers.get(reply.id)
+    if (buf?.timer) clearTimeout(buf.timer)
+    this.deltaBuffers.delete(reply.id)
+    if (!this.client || !this.isShared(chatId)) return
+    await this.post(chatId, {
+      type: 'turn.complete',
+      turnId,
+      replyId: reply.id,
+      content: reply.content,
+      artifacts: reply.meta.artifacts ?? [],
+      error: reply.error,
+      createdAt: reply.createdAt
+    })
+  }
+
+  publishArtifact(chatId: string, name: string, content: string): void {
+    if (!this.client || !this.isShared(chatId)) return
+    void this.post(chatId, { type: 'artifact.write', name, content, author: this.myName, updatedAt: new Date().toISOString() }).catch(() => {})
+  }
+
+  publishArtifactDelete(chatId: string, name: string): void {
+    if (!this.client || !this.isShared(chatId)) return
+    void this.post(chatId, { type: 'artifact.delete', name, author: this.myName }).catch(() => {})
+  }
+
+  // ---- incoming --------------------------------------------------------
+
+  private onMessage(msg: WsServerMessage): void {
+    if (msg.type === 'event') void this.receive(msg.envelope)
+    else if (msg.type === 'relay') this.applyRelay(msg.envelope)
+    else if (msg.type === 'chat.listed') {
+      if (!chats.getChat(this.db, msg.chat.chatId)) void this.catchUp(msg.chat.chatId)
+    }
+  }
+
+  private async catchUpAll(): Promise<void> {
+    if (!this.client) return
+    try {
+      const listed = await this.client.listChats()
+      for (const c of listed) await this.catchUp(c.chatId)
+    } catch (err) {
+      this.patch({ error: (err as Error).message })
+    }
+  }
+
+  /** Fetch and apply everything after the last sequence we have for a chat. */
+  private async catchUp(chatId: string): Promise<void> {
+    if (!this.client || this.catchingUp.has(chatId)) return
+    this.catchingUp.add(chatId)
+    try {
+      const since = chats.getChat(this.db, chatId) ? chats.getSyncSeq(this.db, chatId) : 0
+      const events = await this.client.eventsSince(chatId, since)
+      for (const env of events) await this.applyEnvelope(env)
+      this.client.subscribe([chatId])
+    } catch (err) {
+      this.patch({ error: (err as Error).message })
+    } finally {
+      this.catchingUp.delete(chatId)
+    }
+  }
+
+  private async receive(env: Envelope): Promise<void> {
+    const have = chats.getChat(this.db, env.chatId) ? chats.getSyncSeq(this.db, env.chatId) : 0
+    if (env.seq <= have) return
+    if (env.seq > have + 1) {
+      // Gap: something was missed, replay from the log in order.
+      await this.catchUp(env.chatId)
+      return
+    }
+    await this.applyEnvelope(env)
+  }
+
+  private async applyEnvelope(env: Envelope): Promise<void> {
+    const mine = env.clientId === this.settings.get().server.clientId
+    const existing = chats.getChat(this.db, env.chatId)
+    if (existing && env.seq <= chats.getSyncSeq(this.db, env.chatId)) return
+    if (!mine) await this.applyEvent(env)
+    if (chats.getChat(this.db, env.chatId)) chats.setSyncSeq(this.db, env.chatId, env.seq)
+  }
+
+  private async applyEvent(env: Envelope): Promise<void> {
+    const { chatId, event } = env
+    const chat = chats.getChat(this.db, chatId)
+    switch (event.type) {
+      case 'chat.upsert': {
+        if (!chat) {
+          chats.createChat(this.db, {
+            id: chatId,
+            title: event.chat.title,
+            model: event.chat.model,
+            sharedAt: env.ts,
+            metadata: { source: 'shared', server: this.status.url }
+          })
+        } else {
+          chats.updateChat(this.db, chatId, { title: event.chat.title })
+        }
+        chats.updateChat(this.db, chatId, { tags: event.chat.tags })
+        this.search.reindexChat(chatId)
+        this.emit('chat:updated', { chat: chats.getChat(this.db, chatId)! })
+        return
+      }
+      case 'turn.prompt': {
+        if (!chat) return
+        const images = await this.downloadImages(chatId, event.images)
+        const user = messages.insertMessage(this.db, {
+          id: event.messageId,
+          chatId,
+          role: 'user',
+          content: event.text,
+          meta: { author: event.author, remote: true, ...(images.length ? { images } : {}) },
+          createdAt: event.createdAt
+        })
+        const reply = messages.insertMessage(this.db, {
+          id: event.replyId,
+          chatId,
+          role: 'assistant',
+          content: '',
+          status: 'streaming',
+          meta: { remote: true, author: event.author },
+          createdAt: new Date(new Date(event.createdAt).getTime() + 1).toISOString()
+        })
+        chats.touchChat(this.db, chatId)
+        this.emit('message:updated', { message: user })
+        this.emit('message:updated', { message: reply })
+        this.emit('chat:updated', { chat: chats.getChat(this.db, chatId)! })
+        return
+      }
+      case 'turn.complete': {
+        if (!chat) return
+        const existingReply = messages.getMessage(this.db, event.replyId)
+        const reply = existingReply
+          ? messages.finishMessage(this.db, event.replyId, {
+              content: event.content,
+              status: event.error ? 'error' : 'complete',
+              error: event.error,
+              meta: { ...existingReply.meta, artifacts: event.artifacts }
+            })
+          : messages.insertMessage(this.db, {
+              id: event.replyId,
+              chatId,
+              role: 'assistant',
+              content: event.content,
+              status: event.error ? 'error' : 'complete',
+              meta: { remote: true, artifacts: event.artifacts },
+              createdAt: event.createdAt
+            })
+        // Another client ran a turn: our own SDK session no longer has the full history.
+        chats.setProviderSession(this.db, chatId, null)
+        chats.touchChat(this.db, chatId)
+        this.search.indexMessages(chatId, [event.turnId, reply.id])
+        this.emit('message:updated', { message: reply })
+        this.emit('chat:updated', { chat: chats.getChat(this.db, chatId)! })
+        return
+      }
+      case 'artifact.write': {
+        if (!chat) return
+        const a = artifacts.writeArtifact(this.db, chatId, event.name, event.content)
+        this.search.indexArtifact(chatId, a.id)
+        this.emit('artifacts:changed', { chatId })
+        return
+      }
+      case 'artifact.delete': {
+        if (!chat) return
+        const existingArtifact = artifacts.readArtifact(this.db, chatId, event.name)
+        artifacts.removeArtifact(this.db, chatId, event.name)
+        if (existingArtifact) this.search.removeArtifact(existingArtifact.id)
+        this.emit('artifacts:changed', { chatId })
+        return
+      }
+    }
+  }
+
+  private applyRelay(env: RelayEnvelope): void {
+    if (env.clientId === this.settings.get().server.clientId) return
+    if (env.event.type === 'turn.delta') {
+      const reply = messages.getMessage(this.db, env.event.replyId)
+      if (reply?.status === 'streaming') this.emit('message:delta', { chatId: env.chatId, messageId: env.event.replyId, text: env.event.text })
+    }
+  }
+
+  private async downloadImages(chatId: string, refs: BlobRef[]): Promise<StoredImage[]> {
+    const out: StoredImage[] = []
+    for (const ref of refs) {
+      if (!this.client) break
+      try {
+        const { bytes } = await this.client.getBlob(ref.hash)
+        const file = `${randomUUID()}.${EXT[ref.mediaType] ?? 'bin'}`
+        writeFileSync(join(attachmentsDir(chatId), file), bytes)
+        out.push({ name: ref.name, mediaType: ref.mediaType, file })
+      } catch (err) {
+        console.warn('[sync] image download failed', ref.hash, err)
+      }
+    }
+    return out
+  }
+}

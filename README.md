@@ -1,0 +1,138 @@
+# AI Chat Tool
+
+Desktop client for AI chats and research. Electron + React + TypeScript, backed by the
+Claude Agent SDK.
+
+## Concepts
+
+- **Chat** – a conversation with a title, a model, keyword tags and any number of artifacts.
+  Tags are plain keywords; `key=value` is accepted for the few structured dimensions that need it.
+  Machine properties such as import origin live in chat metadata (the info button in the header),
+  not in tags.
+- **Artifact** – a markdown file that belongs to one chat. The assistant can create and edit
+  artifacts through a tool; you can also create and edit them by hand in the artifact panel.
+- **Topic** – a folder that groups chats. Topic tags are inherited by every chat inside it
+  (shown dashed in the chat header). A topic can carry a system prompt: standing instructions
+  appended to the assistant's system prompt on every turn of every chat in the topic. It is sent
+  per request, so edits apply to the next message in existing chats too.
+- **Summary** – the Summarize button asks the model for a summary of the chat and writes it to
+  the `SUMMARY.md` artifact.
+
+## Running
+
+```sh
+pnpm install
+pnpm dev        # dev server with hot reload
+pnpm build      # production build into out/
+pnpm package    # build and package dist/mac-arm64/AI Chat Tool.app (unsigned)
+pnpm typecheck
+```
+
+`pnpm dev` first runs `scripts/dev-app-name.mjs`, which renames the Electron binary's bundle in
+`node_modules` so macOS shows "AI Chat Tool" instead of "Electron" in the menu bar and Dock.
+
+Authentication uses your existing Claude Code login (`claude` CLI). No API key is needed.
+Set `ANTHROPIC_API_KEY` in the environment if you prefer key based auth; the SDK picks it up.
+
+## Data
+
+Everything lives under the Electron user data directory:
+
+```
+~/Library/Application Support/ai-chat-tool/data/
+  app.db                       SQLite: topics, chats, messages, tags, artifact index
+  chats/<chatId>/artifacts/    markdown files
+```
+
+The Claude Agent SDK keeps its own session transcripts under `~/.claude/projects/`, keyed by
+the chat directory. If a session can't be resumed the app rebuilds context from its own
+message history, so the SQLite database is the source of truth.
+
+## Images
+
+Paste, drop, or attach images in the composer (up to 8 per message). Large images are downscaled
+in the renderer to 2000px on the long edge before sending. Files are stored under
+`chats/<chatId>/attachments/` and served to the UI through the `attachment://` protocol. Images
+are sent to the model as image content blocks and stay in the session context on later turns.
+
+## Slash commands
+
+Type `/` in the composer to see commands.
+
+- `/claude-import <text>` – imports a session from the local Claude Code session catalog
+  (`~/.claude/projects`) as a new chat in the current topic. Every word you type must match the
+  session title, first prompt, working directory or session id; the whole catalog is searched and
+  the 30 newest matches are shown. The transcript is collapsed into
+  user/assistant turns with one-line notes for tool calls. The session is forked so continuing the
+  chat resumes the fork with full context and never writes to the original session. Imported chats
+  get a `claude-code` tag; the session id, working directory and branch are stored as chat
+  metadata and are searchable.
+
+## Search and indexing
+
+Settings (gear icon in the sidebar) has a "Search and indexing" section. When enabled, the app
+downloads a pinned Typesense server build into the data directory, starts it on launch, stops it
+on quit, and indexes every completed turn and every artifact write. Chat tags and inherited
+topic tags are stored on each document, so search can filter by tag. Editing tags, moving a
+chat between topics, or editing topic tags reindexes the affected chats. Cmd+K opens search.
+
+Typesense files live in `data/typesense/` (binary, data, logs, pid file). Only the "binary"
+runtime exists today; Docker is a placeholder in the settings UI.
+
+## Sharing chats (prototype)
+
+The app stays local-first. A chat can be published to a sync server so other clients can see it
+and take part. Models keep running on each person's machine: the client that sends a prompt runs
+the turn and streams the reply to the server, which fans it out to everyone else.
+
+```sh
+pnpm server                     # starts packages/server on http://localhost:8787 (data in packages/server/data)
+```
+
+Then in Settings, set the server URL and a display name. "Share" in a chat header uploads its
+history and artifacts and subscribes to changes. Chats shared by others appear in the sidebar with
+a people icon. There is no auth and no access control yet: everything on the server is visible to
+every connected client.
+
+How it works: every shared chat is an append-only event log on the server with per-chat sequence
+numbers (`packages/protocol/src/sync.ts`). Turns are independent units (prompt + reply) ordered by
+when the server received the prompt, so two people can prompt concurrently; a reply backfills under
+its own prompt. Streaming deltas are relayed but never stored. Images travel through a
+content-addressed blob store. After another client completes a turn, this client rebuilds model
+context from history on its next prompt instead of resuming its own SDK session.
+
+To try it alone, run a second instance with its own data directory:
+
+```sh
+pnpm build && AI_CHAT_DATA_DIR=$HOME/tmp/ai-chat-second pnpm exec electron .
+```
+
+## Architecture
+
+The repository is a pnpm workspace: the desktop app at the root, `packages/protocol` (domain
+model and wire protocol, imported by both sides) and `packages/server` (sync server).
+
+```
+packages/protocol/src/     domain model, IPC contract, sync wire protocol
+packages/server/src/       sync server: event log (SQLite), blob store, WebSocket fan-out
+src/main/
+  db/                      better-sqlite3, migrations in code
+  repos/                   topics, chats, messages, tags, artifacts
+  ai/provider.ts           ChatProvider interface (multi-provider seam)
+  ai/claude-agent.ts       Claude Agent SDK implementation + artifact MCP tools
+  ai/tasks.ts              title generation, summarization
+  ai/claude-sessions.ts    Claude Code session catalog listing + import
+  settings.ts              settings.json store
+  search/service.ts        Typesense lifecycle + indexing queue (no-op when disabled)
+  search/typesense-*.ts    binary download, process manager, client wrapper
+  search/documents.ts      builds index documents from chats, messages, artifacts
+  sync/service.ts          publishes local changes to shared chats, applies remote events
+  sync/client.ts           HTTP + WebSocket client with reconnect
+  ipc.ts                   ipcMain handlers, streaming events to renderer
+src/preload/               contextBridge: window.api, window.events
+src/renderer/src/          React UI, zustand store
+```
+
+The renderer only talks to `window.api` (request/response) and `window.events` (push).
+Moving to client/server means replacing the preload implementation of that same contract
+with HTTP + WebSocket calls.
