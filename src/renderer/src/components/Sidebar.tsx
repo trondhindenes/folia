@@ -109,7 +109,7 @@ export function Sidebar() {
 
   return (
     <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-line bg-paper">
-      <div className="drag flex h-[52px] shrink-0 items-end px-3 pb-2 pl-[84px]">
+      <div className={cx('drag flex h-[52px] shrink-0 items-end px-3 pb-2', window.platform === 'darwin' && 'pl-[84px]')}>
         <span className="text-xs font-semibold tracking-wide text-muted">CHATS</span>
       </div>
       <div className="no-drag flex items-center gap-1 px-3 pb-2">

@@ -31,8 +31,8 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     show: false,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 16, y: 18 },
+    // Frameless with inset traffic lights on macOS; the normal system frame elsewhere.
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 18 } } : {}),
     backgroundColor: '#f7f7f5',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

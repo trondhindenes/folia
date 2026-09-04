@@ -27,4 +27,5 @@ function on<E extends EventName>(event: E, handler: (payload: Events[E]) => void
 }
 
 contextBridge.exposeInMainWorld('api', api)
+contextBridge.exposeInMainWorld('platform', process.platform)
 contextBridge.exposeInMainWorld('events', { on })

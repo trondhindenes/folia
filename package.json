@@ -15,14 +15,6 @@
     "package": "electron-vite build && electron-builder --mac --dir",
     "server": "pnpm --filter @ai-chat-tool/server dev"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "electron",
-      "better-sqlite3",
-      "esbuild",
-      "@anthropic-ai/claude-agent-sdk"
-    ]
-  },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
     "@types/better-sqlite3": "^9.6.0",
