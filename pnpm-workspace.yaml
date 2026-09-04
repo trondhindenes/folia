@@ -1,8 +1,15 @@
 packages:
   - packages/*
 
-# pnpm 10 blocks dependency build scripts unless listed here. Keep this in the
-# workspace file: the "pnpm" field in package.json is not applied in workspaces.
+# Dependency build scripts are blocked unless allowed here. Newer pnpm reads
+# allowBuilds, older pnpm 10 reads onlyBuiltDependencies; keep both in step.
+# The "pnpm" field in package.json is not applied in workspaces.
+allowBuilds:
+  electron: true
+  better-sqlite3: true
+  esbuild: true
+  '@anthropic-ai/claude-agent-sdk': true
+  electron-winstaller: true
 onlyBuiltDependencies:
   - electron
   - better-sqlite3
