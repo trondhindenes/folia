@@ -84,7 +84,7 @@ export function SettingsPage() {
             Sign in to share chats with other people on the same server. Every shared chat is still visible to everyone signed in;
             per-person sharing is coming. Models keep running on each person's own machine.
           </p>
-          <Row label="Server URL" hint="Leave empty to work purely locally. Run one with `pnpm server` (http://localhost:8787).">
+          <Row label="Server URL" hint="Leave empty to work purely locally. Run one with `pnpm server` (http://localhost:8787). Changing it unshares every chat here and clears default share lists; the chats stay.">
             <input
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}

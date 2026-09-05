@@ -24,7 +24,7 @@ import type {
   UserInfo,
   WsServerMessage
 } from '@ai-chat-tool/protocol'
-import type { Db } from '../db'
+import { getMeta, setMeta, type Db } from '../db'
 import type { SettingsStore } from '../settings'
 import type { SearchService } from '../search/service'
 import * as chats from '../repos/chats'
@@ -104,9 +104,50 @@ export class SyncService {
   /** (Re)connect according to settings and the stored session. Safe to call repeatedly. */
   apply(): void {
     const s = this.settings.get().server
-    const url = s.url.trim()
+    const url = s.url.trim().replace(/\/$/, '')
     if (this.client && this.client.baseUrl === url) return
+    this.forgetOldServer(url)
     this.reconnect(url, s.clientId)
+  }
+
+  /**
+   * Sharing state also belongs to one signed-in person. A different account on
+   * the same server starts with nothing shared; the catch-up that follows
+   * re-marks the chats that account can actually see.
+   */
+  private forgetOtherIdentity(url: string, user: UserInfo): void {
+    const identity = `${url}|${user.id}`
+    const previous = getMeta(this.db, 'sync.identity')
+    setMeta(this.db, 'sync.identity', identity)
+    if (previous === null || previous === identity) return
+    const reset = chats.resetSharing(this.db)
+    if (reset.length) {
+      console.log(`[sync] signed in as a different account: ${reset.length} chat(s) unshared until the server lists them again`)
+      this.emit('chats:reloaded', { chats: chats.listChats(this.db), topics: topics.listTopics(this.db) })
+    }
+  }
+
+  /**
+   * Sharing state (shared flags, owners, grants, default share lists) only means
+   * something on the server it came from. When the URL changes, drop all of it;
+   * the chats themselves stay.
+   */
+  private forgetOldServer(url: string): void {
+    const previous = getMeta(this.db, 'sync.server')
+    if (previous === null) {
+      setMeta(this.db, 'sync.server', url)
+      return
+    }
+    if (previous === url) return
+    const reset = chats.resetSharing(this.db)
+    topics.clearDefaultShareWith(this.db)
+    this.settings.update({ server: { defaultShareWith: [] } })
+    if (this.token(previous)) this.tokens.clear()
+    setMeta(this.db, 'sync.server', url)
+    if (reset.length || previous) {
+      console.log(`[sync] server changed (${previous || 'none'} -> ${url || 'none'}): ${reset.length} chat(s) unshared, default share lists cleared`)
+      this.emit('chats:reloaded', { chats: chats.listChats(this.db), topics: topics.listTopics(this.db) })
+    }
   }
 
   private reconnect(url: string, clientId: string): void {
@@ -118,12 +159,14 @@ export class SyncService {
       onOpen: (user) => {
         const stored = this.tokens.get()
         if (stored && stored.url === url) this.tokens.set({ ...stored, user })
+        this.forgetOtherIdentity(url, user)
         this.patch({ connected: true, user, error: null })
         void this.catchUpAll()
       },
       onClose: (reason) => this.patch({ connected: false, error: reason }),
       onUnauthorized: () => {
         if (this.token(url)) this.tokens.clear()
+        this.forgetSharing('session rejected by the server')
         this.patch({ connected: false, user: null, error: 'Signed out: the server no longer accepts this session' })
       },
       onMessage: (msg) => this.onMessage(msg)
@@ -187,7 +230,16 @@ export class SyncService {
     const s = this.settings.get().server
     if (this.token(s.url.trim())) await this.client?.logout().catch(() => {})
     this.tokens.clear()
+    this.forgetSharing('signed out')
     this.reconnect(s.url.trim(), s.clientId)
+  }
+
+  /** Nothing syncs while signed out, so nothing shows as shared; the next sign-in re-marks what the server lists. */
+  private forgetSharing(reason: string): void {
+    const reset = chats.resetSharing(this.db)
+    if (!reset.length) return
+    console.log(`[sync] ${reason}: ${reset.length} chat(s) no longer shown as shared`)
+    this.emit('chats:reloaded', { chats: chats.listChats(this.db), topics: topics.listTopics(this.db) })
   }
 
   stop(): void {
@@ -233,8 +285,10 @@ export class SyncService {
       for (const g of grants) await this.grant(chatId, g)
       return chats.getChat(this.db, chatId)!
     }
-    if (chats.getSyncSeq(this.db, chatId) > 0) {
-      // The server already holds this chat's log (sharing was stopped): reopen instead of re-uploading.
+    // Ask the server rather than trusting local counters: they may be from another server or account.
+    const known = (await this.client.listChats()).some((c) => c.chatId === chatId)
+    if (known) {
+      // The server already holds this chat's log (sharing was stopped, or we signed back in): reopen instead of re-uploading.
       await this.post(chatId, { type: 'chat.upsert', chat: this.snapshot(chat) })
       chats.setShared(this.db, chatId, new Date().toISOString())
       chats.setSharing(this.db, chatId, { ownerId: this.status.user.id, ownerName: this.status.user.name, grants: [] })
@@ -245,6 +299,7 @@ export class SyncService {
       this.emit('chat:updated', { chat: reopened })
       return reopened
     }
+    chats.setSyncSeq(this.db, chatId, 0) // fresh log on this server; our echoes start at 1
     await this.post(chatId, { type: 'chat.upsert', chat: this.snapshot(chat) })
     chats.setSharing(this.db, chatId, { ownerId: this.status.user.id, ownerName: this.status.user.name, grants: [] })
     const history = messages.listMessages(this.db, chatId)

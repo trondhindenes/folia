@@ -389,6 +389,8 @@ export interface Events {
   /** Transient progress for a streaming reply, e.g. "Searching the web: …". */
   'message:activity': { chatId: string; messageId: string; activity: string | null }
   'chat:updated': { chat: Chat }
+  /** Many chats changed at once (e.g. sharing state reset after a server change); reload the list. */
+  'chats:reloaded': { chats: Chat[]; topics: Topic[] }
   'artifacts:changed': { chatId: string }
   'search:status': { status: SearchStatus }
   'sync:status': { status: SyncStatus }

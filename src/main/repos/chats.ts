@@ -122,6 +122,17 @@ export function setSyncSeq(db: Db, id: string, seq: number): void {
   db.prepare('UPDATE chats SET sync_seq = ? WHERE id = ?').run(seq, id)
 }
 
+/**
+ * Forget that anything is shared: chats stay, badges go. The log position
+ * (sync_seq) is kept per chat id, so returning to the same server later
+ * resumes without re-applying history. Returns the ids that changed.
+ */
+export function resetSharing(db: Db): string[] {
+  const ids = (db.prepare('SELECT id FROM chats WHERE shared_at IS NOT NULL OR sharing IS NOT NULL').all() as { id: string }[]).map((r) => r.id)
+  db.prepare('UPDATE chats SET shared_at = NULL, sharing = NULL').run()
+  return ids
+}
+
 export function listSharedChats(db: Db): Chat[] {
   return listChats(db).filter((c) => c.sharedAt !== null)
 }

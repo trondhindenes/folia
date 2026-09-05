@@ -62,6 +62,11 @@ export function updateTopic(db: Db, id: string, input: UpdateTopicInput): Topic 
   return getTopic(db, id)!
 }
 
+/** Default share lists carry server-specific ids; drop them all. */
+export function clearDefaultShareWith(db: Db): void {
+  db.prepare('UPDATE topics SET default_share_with = NULL WHERE default_share_with IS NOT NULL').run()
+}
+
 export function removeTopic(db: Db, id: string): void {
   const tx = db.transaction(() => {
     db.prepare("DELETE FROM tags WHERE entity_type = 'topic' AND entity_id = ?").run(id)

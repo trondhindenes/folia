@@ -132,6 +132,10 @@ export const useStore = create<State>((set, get) => ({
         return { messages: { ...s.messages, [message.chatId]: upsert(list, message) } }
       })
     })
+    window.events.on('chats:reloaded', ({ chats, topics }) => {
+      set({ chats, topics })
+      void window.api.settings.get().then((settings) => set({ settings }))
+    })
     window.events.on('chat:updated', ({ chat }) => {
       set((s) => ({ chats: upsert(s.chats, chat).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }))
     })

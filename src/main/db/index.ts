@@ -71,7 +71,8 @@ const MIGRATIONS: string[] = [
   ALTER TABLE chats ADD COLUMN sync_seq INTEGER NOT NULL DEFAULT 0;
   `,
   `ALTER TABLE chats ADD COLUMN sharing TEXT;`,
-  `ALTER TABLE topics ADD COLUMN default_share_with TEXT;`
+  `ALTER TABLE topics ADD COLUMN default_share_with TEXT;`,
+  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
 ]
 
 export function openDb(): Db {
@@ -85,6 +86,16 @@ export function openDb(): Db {
     db.pragma(`user_version = ${i + 1}`)
   }
   return db
+}
+
+/** Small key-value store for local state that is not a setting (e.g. which server the sharing state belongs to). */
+export function getMeta(db: Db, key: string): string | null {
+  const r = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined
+  return r?.value ?? null
+}
+
+export function setMeta(db: Db, key: string, value: string): void {
+  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
 }
 
 export function now(): string {
