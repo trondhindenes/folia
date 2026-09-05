@@ -119,6 +119,12 @@ sharing it again later reopens the same log on the server instead of re-uploadin
 people shared with you appear under "Shared with me" in the sidebar. When your access is revoked
 the local copy stays but stops syncing.
 
+Sharing state belongs to one server and one account. Changing the server URL, signing out, signing in
+as someone else, or having the session revoked clears every "shared" badge, owner and grant copy, and
+the default share lists; the chats themselves stay. Signing back in re-marks exactly the chats that
+server lists for that account, and sharing a chat again asks the server whether it already holds the
+log (reopen) or not (upload).
+
 Sharing changes are events in the chat's log like everything else, so every participant sees who
 has access; the server materialises them into an access table it enforces on every read and write.
 Server admins see every chat. Groups are created and populated by admins, either in the app (a
