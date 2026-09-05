@@ -1,6 +1,6 @@
 # Server database: move to Postgres with Drizzle
 
-Status: proposed. Do this before `auth-and-sharing.md` phase 1 (see "Ordering" below).
+Status: implemented (September 2026). Kept for the reasoning; `auth-and-sharing.md` builds on it.
 
 Scope: the sync server in `packages/server` only. The desktop app keeps its local
 better-sqlite3 database in `src/main/db`; it is local-first and single-user, and
@@ -76,7 +76,7 @@ it, and the PGlite spike may remove even that.
 - `packages/server/drizzle/`: generated migrations. `drizzle.config.ts` at the package
   root points at the schema and this folder.
 - `docker-compose.yml` at the repo root with a `db` service (Postgres 17, volume,
-  port 5432). `.env.example` with `DATABASE_URL=postgres://ai_chat:ai_chat@localhost:5432/ai_chat`.
+  port 5432). The server defaults `DATABASE_URL` to the compose credentials so `pnpm server` needs no env setup.
 
 ### 2. Schema (port of today's tables)
 
@@ -116,8 +116,9 @@ Run once per existing install; then better-sqlite3 leaves the server's dependenc
 
 ### 6. Verification
 
-- [ ] Fresh Postgres, server starts, migrations apply, `/health` ok
+- [x] Fresh Postgres, server starts, migrations apply, `/health` ok
 - [ ] Two desktop instances share a chat, stream, exchange images and artifacts
-- [ ] Import script moves an existing `log.db` and the same chats catch up in a client
-- [ ] Restarting the server re-runs migrations as a no-op
-- [ ] `pnpm typecheck` clean
+- [x] Import script moves an existing `log.db`; a second run refuses; catch-up returns the imported events
+- [x] Restarting the server re-runs migrations as a no-op
+- [x] Ten concurrent appends to one chat get distinct consecutive sequence numbers
+- [x] `pnpm typecheck` clean

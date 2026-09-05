@@ -93,8 +93,14 @@ and take part. Models keep running on each person's machine: the client that sen
 the turn and streams the reply to the server, which fans it out to everyone else.
 
 ```sh
-pnpm server                     # starts packages/server on http://localhost:8787 (data in packages/server/data)
+docker compose up -d            # local Postgres 17 for the server (volume ai-chat-db)
+pnpm server                     # starts packages/server on http://localhost:8787 (blobs in packages/server/data)
 ```
+
+The server keeps its event log in Postgres and connects to the compose database by default;
+set `DATABASE_URL` for anything else. Migrations under `packages/server/drizzle/` are applied on
+startup. If you ran the server before it used Postgres, move the old `log.db` once with
+`pnpm --filter @ai-chat-tool/server db:import-sqlite`.
 
 Then in Settings, set the server URL and a display name. "Share" in a chat header uploads its
 history and artifacts and subscribes to changes. Chats shared by others appear in the sidebar with
@@ -121,7 +127,8 @@ model and wire protocol, imported by both sides) and `packages/server` (sync ser
 
 ```
 packages/protocol/src/     domain model, IPC contract, sync wire protocol
-packages/server/src/       sync server: event log (SQLite), blob store, WebSocket fan-out
+packages/server/src/       sync server: event log (Postgres via Drizzle), blob store, WebSocket fan-out
+packages/server/drizzle/   generated SQL migrations (pnpm --filter @ai-chat-tool/server db:generate)
 src/main/
   db/                      better-sqlite3, migrations in code
   repos/                   topics, chats, messages, tags, artifacts
