@@ -58,6 +58,36 @@ export function wantsHtml(req: Req): boolean {
   return (req.headers.accept ?? '').includes('text/html')
 }
 
+export function cookies(req: Req): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim())
+  }
+  return out
+}
+
+export function setCookie(res: Res, name: string, value: string, opts: { path: string; maxAge: number; secure: boolean }): void {
+  const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${opts.path}`, `Max-Age=${opts.maxAge}`, 'HttpOnly', 'SameSite=Lax']
+  if (opts.secure) parts.push('Secure')
+  const prev = res.getHeader('set-cookie')
+  const list = Array.isArray(prev) ? prev : prev ? [String(prev)] : []
+  res.setHeader('set-cookie', [...list, parts.join('; ')])
+}
+
+/** Browser POSTs must come from this origin; blocks cross-site form posts against cookie sessions. */
+export function sameOrigin(req: Req): boolean {
+  const site = req.headers['sec-fetch-site']
+  if (site) return site === 'same-origin' || site === 'none'
+  const origin = req.headers.origin
+  if (!origin) return false
+  try {
+    return new URL(origin).host === req.headers.host
+  } catch {
+    return false
+  }
+}
+
 export function bearer(req: Req): string | null {
   const h = req.headers.authorization
   if (!h) return null

@@ -14,7 +14,8 @@ import { AuthService, toUserInfo } from './auth/service.ts'
 import { buildProviders } from './auth/providers.ts'
 import { AuthRoutes, type Principal } from './auth/routes.ts'
 import { AccessService, atLeast, type Actor } from './access.ts'
-import { HttpError, json, readBody, readJson, type Req, type Res } from './http.ts'
+import { HttpError, json, readBody, readJson, wantsHtml, type Req, type Res } from './http.ts'
+import { AdminUi } from './admin/ui.ts'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const DATA_DIR = process.env.DATA_DIR ?? new URL('../data', import.meta.url).pathname
@@ -36,6 +37,7 @@ const auth = new AuthService(db, config)
 const access = new AccessService(db)
 const providers = buildProviders(config.providers, auth, config.publicUrl, log)
 const authRoutes = new AuthRoutes(auth, providers, config, log)
+const adminUi = new AdminUi(auth, access, store, authRoutes, config, log)
 
 interface Socket {
   chats: Set<string>
@@ -117,6 +119,12 @@ async function handle(req: Req, res: Res): Promise<void> {
 
   if (method === 'GET' && url.pathname === '/health') {
     return json(res, 200, { ok: true, serverId: SERVER_ID, providers: providers.map((p) => ({ id: p.id, kind: p.kind, label: p.label })) })
+  }
+
+  // Browser admin pages: cookie session, HTML in and out. The JSON API below stays bearer-only.
+  if (parts[0] === 'admin' && wantsHtml(req)) {
+    const viewer = await authRoutes.principal(req, true)
+    if (await adminUi.handle(req, res, url, parts, viewer)) return
   }
 
   const principal = await authRoutes.principal(req)

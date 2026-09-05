@@ -130,7 +130,9 @@ breakglass for a server that is gone: it clears the URL, session, badges and def
 Sharing changes are events in the chat's log like everything else, so every participant sees who
 has access; the server materialises them into an access table it enforces on every read and write.
 Server admins see every chat. Groups are created and populated by admins, either in the app (a
-"Server administration" section appears in Settings for admins: people, roles, invite links, groups)
+"Server administration" section appears in Settings for admins: people, roles, invite links, groups),
+in the browser at `<publicUrl>/admin` (same providers to sign in, a cookie scoped to `/admin`, plain
+forms; also shows every shared chat with its owner and grants, and lets an admin hand a chat over),
 or with `admin groups …` below; the built-in `everyone` group contains every user. Chats shared before ownership existed are
 readable by everyone; an admin can claim them (`POST /chats/:id/owner`).
 
@@ -203,6 +205,7 @@ packages/protocol/src/     domain model, IPC contract, sync wire protocol
 packages/server/src/       sync server: event log (Postgres via Drizzle), blob store, WebSocket fan-out
 packages/server/src/auth/  users, groups, sessions, sign-in providers, login pages, admin routes; cli.ts is the admin CLI
 packages/server/src/access.ts  chat owners and grants: who may list, read, write and share
+packages/server/src/admin/ui.ts  browser admin pages at /admin (cookie session, server-rendered forms)
 packages/server/drizzle/   generated SQL migrations (pnpm --filter @ai-chat-tool/server db:generate)
 src/main/
   db/                      better-sqlite3, migrations in code

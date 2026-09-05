@@ -1,12 +1,12 @@
 // HTTP routes for sign-in, sessions, invites and admin user management.
 import type { ClaimLoginBody, LoginPollResponse, MeResponse, ServerRole, StartLoginBody, StartLoginResponse } from '@ai-chat-tool/protocol'
 import type { ServerConfig } from '../config.ts'
-import { HttpError, bearer, clientIp, html, json, readForm, readJson, redirect, wantsHtml, type Req, type Res } from '../http.ts'
+import { HttpError, bearer, clientIp, cookies, html, json, readForm, readJson, redirect, setCookie, wantsHtml, type Req, type Res } from '../http.ts'
 import { donePage, invitePage, loginPage, messagePage } from './pages.ts'
 import { MIN_PASSWORD_LENGTH } from './password.ts'
 import type { IdentityProvider } from './providers.ts'
 import { RateLimiter } from './ratelimit.ts'
-import { AuthError, type AuthService, type Session, type User, sha256, toUserInfo } from './service.ts'
+import { AuthError, type AuthService, type LoginAttempt, type Session, type User, sha256, toUserInfo } from './service.ts'
 
 export interface Principal {
   user: User
@@ -14,6 +14,7 @@ export interface Principal {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const ADMIN_COOKIE = 'admin_session'
 
 export class AuthRoutes {
   /** Login form submissions per ip: 20 per 15 minutes. */
@@ -33,10 +34,27 @@ export class AuthRoutes {
     return parts[0] === 'auth' || parts[0] === 'invite'
   }
 
-  /** Resolves the bearer token on a request; null when absent or invalid. */
-  principal(req: Req): Promise<Principal | null> {
-    const token = bearer(req)
+  /** Resolves the bearer token on a request; null when absent or invalid. Only the admin pages may use the cookie. */
+  principal(req: Req, allowCookie = false): Promise<Principal | null> {
+    const token = bearer(req) ?? (allowCookie ? cookies(req)[ADMIN_COOKIE] : undefined)
     return token ? this.auth.authenticate(token) : Promise.resolve(null)
+  }
+
+  /** Session cookie for the admin pages, scoped to /admin so the API never sees it. */
+  setAdminCookie(res: Res, token: string | null): void {
+    setCookie(res, ADMIN_COOKIE, token ?? '', { path: '/admin', maxAge: token ? this.config.sessionDays * 24 * 60 * 60 : 0, secure: this.config.publicUrl.startsWith('https://') })
+  }
+
+  /** A person signed in on the login page: give the app its token to claim, or the browser its cookie. */
+  private async finish(attempt: LoginAttempt, user: User, provider: IdentityProvider, res: Res): Promise<boolean> {
+    await this.auth.completeLogin(attempt, user, provider.id)
+    this.log(`browser sign-in via ${provider.id}: ${user.email}${this.auth.isBrowserLogin(attempt) ? ' (admin pages)' : ''}`)
+    if (this.auth.isBrowserLogin(attempt)) {
+      this.setAdminCookie(res, await this.auth.takeBrowserToken(attempt.id))
+      redirect(res, '/admin')
+      return true
+    }
+    return html(res, 200, donePage(user.displayName)), true
   }
 
   /** Returns true when the request was handled. */
@@ -134,9 +152,7 @@ export class AuthRoutes {
       if (!provider.magic) throw new HttpError(404, 'Not found')
       if (this.claimLimiter.hit('magic:' + clientIp(req))) throw new HttpError(429, 'Too many attempts')
       const { attempt, user } = await provider.magic(parts[3])
-      await this.auth.completeLogin(attempt, user, provider.id)
-      this.log(`browser sign-in via ${provider.id}: ${user.email}`)
-      return html(res, 200, donePage(user.displayName)), true
+      return this.finish(attempt, user, provider, res)
     }
 
     // GET /auth/callback/:provider: the OIDC return leg (state identifies the attempt).
@@ -146,9 +162,7 @@ export class AuthRoutes {
       const oidcError = url.searchParams.get('error')
       if (oidcError) throw new AuthError(`${provider.label}: ${url.searchParams.get('error_description') ?? oidcError}`, 401)
       const { attempt, user } = await provider.callback(req, url)
-      await this.auth.completeLogin(attempt, user, provider.id)
-      this.log(`browser sign-in via ${provider.id}: ${user.email}`)
-      return html(res, 200, donePage(user.displayName)), true
+      return this.finish(attempt, user, provider, res)
     }
 
     if (parts[1] === 'logout' && method === 'POST') {
@@ -192,9 +206,7 @@ export class AuthRoutes {
       try {
         const user = await provider.start(attempt, req, res)
         if (!user) return true // redirected away
-        await this.auth.completeLogin(attempt, user, provider.id)
-        this.log(`browser sign-in via ${provider.id}: ${user.email}`)
-        return html(res, 200, donePage(user.displayName)), true
+        return await this.finish(attempt, user, provider, res)
       } catch (err) {
         if (!(err instanceof AuthError)) throw err
         this.log(`sign-in refused via ${provider.id} from ${clientIp(req)}: ${err.message}`)
@@ -214,10 +226,8 @@ export class AuthRoutes {
       try {
         const result = await provider.submit(attempt, fields)
         if ('message' in result) return html(res, 200, messagePage('Check your inbox', result.message)), true
-        const user = result
-        await this.auth.completeLogin(attempt, user, provider.id)
         this.formLimiter.clear(ip)
-        return html(res, 200, donePage(user.displayName)), true
+        return await this.finish(attempt, result, provider, res)
       } catch (err) {
         if (!(err instanceof AuthError)) throw err
         this.log(`sign-in refused via ${provider.id} from ${ip}: ${err.message}`)

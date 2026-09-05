@@ -11,6 +11,8 @@ export type Session = typeof sessions.$inferSelect
 export type LoginAttempt = typeof loginAttempts.$inferSelect
 
 export const EVERYONE_GROUP = 'everyone'
+const BROWSER_CLIENT = 'browser'
+const BROWSER_VERIFIER = 'browser'
 const LOGIN_TTL_MS = 10 * 60 * 1000
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** Sliding expiry is only written back this often, so reads stay reads. */
@@ -241,6 +243,23 @@ export class AuthService {
     const [a] = await this.db.select().from(loginAttempts).where(eq(loginAttempts.oidcState, state))
     if (!a || a.expiresAt.getTime() < Date.now()) return null
     return a
+  }
+
+  /** Browser sign-in for the admin pages: no app verifier; the token becomes a cookie on completion. */
+  async startBrowserLogin(): Promise<LoginAttempt> {
+    return this.startLogin({ loginId: randomUUID(), verifierHash: BROWSER_VERIFIER, clientId: BROWSER_CLIENT, clientName: 'the admin pages in your browser' })
+  }
+
+  isBrowserLogin(attempt: LoginAttempt): boolean {
+    return attempt.clientId === BROWSER_CLIENT
+  }
+
+  /** Hands the browser its session token once, then forgets the attempt. */
+  async takeBrowserToken(attemptId: string): Promise<string> {
+    const [a] = await this.db.select().from(loginAttempts).where(eq(loginAttempts.id, attemptId))
+    if (!a || a.clientId !== BROWSER_CLIENT || a.status !== 'complete' || !a.pendingToken) throw new AuthError('Sign-in not completed', 409)
+    await this.db.delete(loginAttempts).where(eq(loginAttempts.id, attemptId))
+    return a.pendingToken
   }
 
   async getLogin(loginId: string): Promise<LoginAttempt | null> {
