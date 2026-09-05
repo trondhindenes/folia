@@ -246,7 +246,11 @@ export const useStore = create<State>((set, get) => ({
   async shareChat(id, grants) {
     const server = get().settings?.server
     if (!grants) {
-      if (server?.defaultShareWith.length && !server.askBeforeShare) grants = server.defaultShareWith
+      // Topic default wins over the server default; either way "ask every time" opens the picker.
+      const chat = get().chats.find((c) => c.id === id)
+      const topic = chat?.topicId ? get().topics.find((t) => t.id === chat.topicId) : undefined
+      const defaults = topic?.defaultShareWith ?? server?.defaultShareWith ?? []
+      if (defaults.length && !server?.askBeforeShare) grants = defaults
       else return set({ shareDialog: id })
     }
     try {

@@ -236,8 +236,9 @@ These plug into the phase 1 interface and can be built in parallel with phase 2.
 ### Phase 4: later, optional
 
 Magic-link email login when SMTP is configured; invite-by-email grants that resolve
-when the person first signs in; per-topic default share lists; PGlite for zero-install dev.
-Done: admin panel in the app's Settings (people, roles, invites, groups) for server admins.
+when the person first signs in; PGlite for zero-install dev.
+Done: admin panel in the app's Settings (people, roles, invites, groups) for server admins;
+per-topic default share lists (topic dialog, overrides the Settings default).
 
 ## Verification
 

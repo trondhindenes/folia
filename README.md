@@ -14,7 +14,8 @@ Claude Agent SDK.
 - **Topic** – a folder that groups chats. Topic tags are inherited by every chat inside it
   (shown dashed in the chat header). A topic can carry a system prompt: standing instructions
   appended to the assistant's system prompt on every turn of every chat in the topic. It is sent
-  per request, so edits apply to the next message in existing chats too.
+  per request, so edits apply to the next message in existing chats too. A topic can also carry its
+  own default share list, which overrides the one in Settings for chats inside it.
 - **Summary** – the Summarize button asks the model for a summary of the chat and writes it to
   the `SUMMARY.md` artifact.
 

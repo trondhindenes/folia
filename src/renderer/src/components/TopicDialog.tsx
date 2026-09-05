@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import type { Tag, Topic } from '@ai-chat-tool/protocol'
+import { Users } from 'lucide-react'
+import type { Grant, Tag, Topic } from '@ai-chat-tool/protocol'
 import { TagEditor } from './TagEditor'
+import { PrincipalPicker } from './ShareDialog'
 import { useStore } from '../store'
 
 interface Props {
@@ -16,12 +18,15 @@ export function TopicDialog({ topic, onClose }: Props) {
   const [description, setDescription] = useState(topic?.description ?? '')
   const [systemPrompt, setSystemPrompt] = useState(topic?.systemPrompt ?? '')
   const [tags, setTags] = useState<Tag[]>(topic?.tags ?? [])
+  const [shareWith, setShareWith] = useState<Grant[] | null>(topic?.defaultShareWith ?? null)
+  const [pickShare, setPickShare] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const signedIn = useStore((s) => !!s.syncStatus?.user)
 
   async function save() {
     if (!name.trim()) return
-    if (topic) await updateTopic(topic.id, { name, description, systemPrompt, tags })
-    else await createTopic({ name, description, systemPrompt, tags })
+    if (topic) await updateTopic(topic.id, { name, description, systemPrompt, defaultShareWith: shareWith, tags })
+    else await createTopic({ name, description, systemPrompt, defaultShareWith: shareWith, tags })
     onClose()
   }
 
@@ -59,9 +64,49 @@ export function TopicDialog({ topic, onClose }: Props) {
           Appended to the assistant's instructions on every turn of chats in this topic. Changes apply to the next message, also in existing chats.
         </p>
         <label className="mb-1 block text-xs font-medium text-muted">Tags (inherited by chats in this topic)</label>
-        <div className="mb-5">
+        <div className="mb-4">
           <TagEditor tags={tags} onChange={setTags} />
         </div>
+        <label className="mb-1 block text-xs font-medium text-muted">Default share with (chats in this topic)</label>
+        <div className="mb-5 flex flex-wrap items-center gap-1.5">
+          {shareWith === null ? (
+            <span className="text-xs text-muted">Same as Settings</span>
+          ) : shareWith.length === 0 ? (
+            <span className="text-xs text-muted">Nobody: Share always asks</span>
+          ) : (
+            shareWith.map((g) => (
+              <span key={g.principal.type + g.principal.id} className="inline-flex items-center gap-1 rounded-full border border-line bg-paper px-2 py-0.5 text-xs">
+                <Users size={11} className="text-muted" /> {g.label} <span className="text-muted">· {g.role}</span>
+              </span>
+            ))
+          )}
+          <button
+            onClick={() => setPickShare(true)}
+            disabled={!signedIn}
+            title={signedIn ? undefined : 'Sign in to a server in Settings first'}
+            className="rounded-md border border-line bg-paper px-2 py-0.5 text-xs hover:border-accent hover:text-accent disabled:opacity-40"
+          >
+            {shareWith === null ? 'Override…' : 'Change…'}
+          </button>
+          {shareWith !== null && (
+            <button onClick={() => setShareWith(null)} className="text-xs text-muted hover:text-ink">
+              Use Settings default
+            </button>
+          )}
+        </div>
+        {pickShare && (
+          <PrincipalPicker
+            title={`Default share with for “${name.trim() || 'this topic'}”`}
+            initial={shareWith ?? []}
+            confirmLabel="Use for this topic"
+            allowEmpty
+            onClose={() => setPickShare(false)}
+            onConfirm={(grants) => {
+              setShareWith(grants)
+              setPickShare(false)
+            }}
+          />
+        )}
         <div className="flex items-center justify-between">
           <div>
             {topic &&

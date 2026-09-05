@@ -70,7 +70,8 @@ const MIGRATIONS: string[] = [
   ALTER TABLE chats ADD COLUMN shared_at TEXT;
   ALTER TABLE chats ADD COLUMN sync_seq INTEGER NOT NULL DEFAULT 0;
   `,
-  `ALTER TABLE chats ADD COLUMN sharing TEXT;`
+  `ALTER TABLE chats ADD COLUMN sharing TEXT;`,
+  `ALTER TABLE topics ADD COLUMN default_share_with TEXT;`
 ]
 
 export function openDb(): Db {

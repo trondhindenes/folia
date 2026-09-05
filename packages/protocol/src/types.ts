@@ -55,6 +55,8 @@ export interface Topic {
   description: string
   /** Extra instructions prepended to the assistant's system prompt for every chat in this topic. */
   systemPrompt: string
+  /** Who Share hands chats in this topic to. Null means use the server default from Settings. */
+  defaultShareWith: Grant[] | null
   tags: Tag[]
   createdAt: string
   updatedAt: string
@@ -260,6 +262,7 @@ export interface CreateTopicInput {
   name: string
   description?: string
   systemPrompt?: string
+  defaultShareWith?: Grant[] | null
   tags?: Tag[]
 }
 
@@ -267,6 +270,7 @@ export interface UpdateTopicInput {
   name?: string
   description?: string
   systemPrompt?: string
+  defaultShareWith?: Grant[] | null
   tags?: Tag[]
 }
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { CreateTopicInput, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
+import type { CreateTopicInput, Grant, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
 import { now, type Db } from '../db'
 import { getTags, setTags } from './tags'
 
@@ -8,6 +8,7 @@ interface Row {
   name: string
   description: string
   system_prompt: string
+  default_share_with: string | null
   created_at: string
   updated_at: string
 }
@@ -18,6 +19,7 @@ function toTopic(db: Db, r: Row): Topic {
     name: r.name,
     description: r.description,
     systemPrompt: r.system_prompt ?? '',
+    defaultShareWith: r.default_share_with ? (JSON.parse(r.default_share_with) as Grant[]) : null,
     tags: getTags(db, 'topic', r.id),
     createdAt: r.created_at,
     updatedAt: r.updated_at
@@ -38,8 +40,8 @@ export function createTopic(db: Db, input: CreateTopicInput): Topic {
   const id = randomUUID()
   const ts = now()
   db.prepare(
-    'INSERT INTO topics (id, name, description, system_prompt, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(id, input.name.trim() || 'Untitled topic', input.description ?? '', input.systemPrompt ?? '', ts, ts)
+    'INSERT INTO topics (id, name, description, system_prompt, default_share_with, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(id, input.name.trim() || 'Untitled topic', input.description ?? '', input.systemPrompt ?? '', input.defaultShareWith ? JSON.stringify(input.defaultShareWith) : null, ts, ts)
   if (input.tags) setTags(db, 'topic', id, input.tags)
   return getTopic(db, id)!
 }
@@ -47,10 +49,12 @@ export function createTopic(db: Db, input: CreateTopicInput): Topic {
 export function updateTopic(db: Db, id: string, input: UpdateTopicInput): Topic {
   const existing = getTopic(db, id)
   if (!existing) throw new Error(`Topic ${id} not found`)
-  db.prepare('UPDATE topics SET name = ?, description = ?, system_prompt = ?, updated_at = ? WHERE id = ?').run(
+  const shareWith = input.defaultShareWith === undefined ? existing.defaultShareWith : input.defaultShareWith
+  db.prepare('UPDATE topics SET name = ?, description = ?, system_prompt = ?, default_share_with = ?, updated_at = ? WHERE id = ?').run(
     input.name?.trim() || existing.name,
     input.description ?? existing.description,
     input.systemPrompt ?? existing.systemPrompt,
+    shareWith ? JSON.stringify(shareWith) : null,
     now(),
     id
   )
