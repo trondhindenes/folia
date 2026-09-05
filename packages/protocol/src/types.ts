@@ -344,6 +344,8 @@ export interface Api {
     directory(): Promise<DirectoryResponse>
     /** Live access list for a shared chat. */
     access(chatId: string): Promise<ChatAccess>
+    /** Breakglass: drop the server URL, session, every shared flag and default share list. Chats stay. */
+    forgetServer(): Promise<void>
   }
   auth: {
     /** Opens the server's sign-in page in the browser and resolves once the app holds a session. */

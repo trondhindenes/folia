@@ -197,7 +197,8 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
     sync: {
       status: () => sync.getStatus(),
       directory: () => sync.directory(),
-      access: (chatId) => sync.access(chatId)
+      access: (chatId) => sync.access(chatId),
+      forgetServer: () => sync.forgetServer()
     },
     auth: {
       signIn: () => sync.signIn(),

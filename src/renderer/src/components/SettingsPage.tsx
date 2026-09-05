@@ -188,6 +188,23 @@ export function SettingsPage() {
             </div>
           </Row>
           {sync?.error && <Note tone="error">{sync.error}</Note>}
+          {sync?.configured && (
+            <Row label="Forget this server" hint="Breakglass for a server that is gone: clears the URL, your session, every shared badge and the default share lists. Your chats stay.">
+              <button
+                onClick={() => {
+                  if (confirm('Forget this server? Chats stay, but nothing will show as shared until you sign in somewhere again.')) {
+                    void auth(async () => {
+                      await window.api.sync.forgetServer()
+                      setServerUrl('')
+                    })
+                  }
+                }}
+                className="rounded-md border border-line bg-paper px-2.5 py-1 text-sm text-muted hover:border-red-400 hover:text-red-600"
+              >
+                Forget server…
+              </button>
+            </Row>
+          )}
         </section>
 
         {sync?.user?.role === 'admin' && sync.connected && <AdminPanel />}

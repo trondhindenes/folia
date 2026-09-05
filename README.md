@@ -123,7 +123,9 @@ Sharing state belongs to one server and one account. Changing the server URL, si
 as someone else, or having the session revoked clears every "shared" badge, owner and grant copy, and
 the default share lists; the chats themselves stay. Signing back in re-marks exactly the chats that
 server lists for that account, and sharing a chat again asks the server whether it already holds the
-log (reopen) or not (upload).
+log (reopen) or not (upload). The server sends a stable instance id that changes when its database is
+wiped, so a wipe is treated like a server change too. "Forget this server" in Settings is the
+breakglass for a server that is gone: it clears the URL, session, badges and default lists at once.
 
 Sharing changes are events in the chat's log like everything else, so every participant sees who
 has access; the server materialises them into an access table it enforces on every read and write.

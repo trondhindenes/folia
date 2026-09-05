@@ -21,8 +21,8 @@ import type {
 
 export interface SyncClientHandlers {
   onMessage(msg: WsServerMessage): void
-  /** The socket is authenticated; the server told us who we are. */
-  onOpen(user: UserInfo): void
+  /** The socket is authenticated; the server told us who we are and which database it is. */
+  onOpen(user: UserInfo, instanceId: string): void
   onClose(reason: string | null): void
   /** The server no longer accepts our token. No reconnect follows. */
   onUnauthorized(): void
@@ -75,7 +75,7 @@ export class SyncClient {
           this.authenticated = true
           this.retryMs = 1000
           if (this.subscribed.size) this.send({ type: 'subscribe', chatIds: [...this.subscribed] })
-          this.handlers.onOpen(msg.user)
+          this.handlers.onOpen(msg.user, msg.instanceId)
         }
         this.handlers.onMessage(msg)
       } catch (err) {

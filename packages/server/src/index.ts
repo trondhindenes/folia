@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { PostEventBody, PostRelayBody, ShareRole, SyncEvent, UserInfo, WsClientMessage, WsServerMessage } from '@ai-chat-tool/protocol'
-import { createDb, databaseUrl, describeDbError, runMigrations } from './db/index.ts'
+import { createDb, databaseUrl, describeDbError, instanceId, runMigrations } from './db/index.ts'
 import { FileBlobStore } from './blob-store.ts'
 import { Store } from './store.ts'
 import { loadConfig } from './config.ts'
@@ -21,6 +21,7 @@ const DATA_DIR = process.env.DATA_DIR ?? new URL('../data', import.meta.url).pat
 const MAX_BLOB_BYTES = 10 * 1024 * 1024
 const WS_AUTH_TIMEOUT_MS = 5000
 const SERVER_ID = randomUUID()
+let INSTANCE_ID = ''
 
 function log(msg: string): void {
   console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`)
@@ -337,7 +338,7 @@ wss.on('connection', (ws, req) => {
       const socket: Socket = { chats: new Set(), user }
       sockets.set(ws, socket)
       log(`connected ${user.name} (${p.session.clientName}) from ${peer} (${sockets.size} online)`)
-      send(ws, { type: 'hello', serverId: SERVER_ID, user })
+      send(ws, { type: 'hello', serverId: SERVER_ID, instanceId: INSTANCE_ID, user })
       for (const queued of pending ?? []) handleMessage(queued, socket)
       pending = null
     })
@@ -368,6 +369,7 @@ auth.onUserCreated = async (user) => {
 
 try {
   await runMigrations(db)
+  INSTANCE_ID = await instanceId(db)
   await auth.ensureEveryoneGroup()
   const legacy = await access.backfillLegacy()
   if (legacy) log(`${legacy} chat(s) from before ownership existed are now shared with everyone; an admin can claim them`)

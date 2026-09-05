@@ -103,7 +103,8 @@ export type WsServerMessage =
   | { type: 'chat.listed'; chat: SharedChatListing }
   /** The caller lost access; stop syncing the chat. */
   | { type: 'chat.removed'; chatId: string }
-  | { type: 'hello'; serverId: string; user: UserInfo }
+  /** `instanceId` survives restarts but not a wiped database; clients drop sharing state when it changes. */
+  | { type: 'hello'; serverId: string; instanceId: string; user: UserInfo }
 
 // ---- sharing -------------------------------------------------------------
 

@@ -115,14 +115,17 @@ export class SyncService {
    * the same server starts with nothing shared; the catch-up that follows
    * re-marks the chats that account can actually see.
    */
-  private forgetOtherIdentity(url: string, user: UserInfo): void {
-    const identity = `${url}|${user.id}`
+  private forgetOtherIdentity(url: string, instanceId: string, user: UserInfo): void {
+    // Server database (instance id, which a wipe changes), then account. An unknown
+    // previous identity counts as different: resetting is safe because the catch-up
+    // that follows re-marks whatever the server lists.
+    const identity = `${url}|${instanceId}|${user.id}`
     const previous = getMeta(this.db, 'sync.identity')
     setMeta(this.db, 'sync.identity', identity)
-    if (previous === null || previous === identity) return
+    if (previous === identity) return
     const reset = chats.resetSharing(this.db)
     if (reset.length) {
-      console.log(`[sync] signed in as a different account: ${reset.length} chat(s) unshared until the server lists them again`)
+      console.log(`[sync] ${previous === null ? 'first sign-in on this install' : 'different server database or account'}: ${reset.length} chat(s) unshared until the server lists them again`)
       this.emit('chats:reloaded', { chats: chats.listChats(this.db), topics: topics.listTopics(this.db) })
     }
   }
@@ -156,10 +159,10 @@ export class SyncService {
     this.patch({ configured: !!url, connected: false, url, user: this.storedUser(url), error: null })
     if (!url) return
     const client = new SyncClient(url, clientId, () => this.token(url), {
-      onOpen: (user) => {
+      onOpen: (user, instanceId) => {
         const stored = this.tokens.get()
         if (stored && stored.url === url) this.tokens.set({ ...stored, user })
-        this.forgetOtherIdentity(url, user)
+        this.forgetOtherIdentity(url, instanceId, user)
         this.patch({ connected: true, user, error: null })
         void this.catchUpAll()
       },
@@ -232,6 +235,22 @@ export class SyncService {
     this.tokens.clear()
     this.forgetSharing('signed out')
     this.reconnect(s.url.trim(), s.clientId)
+  }
+
+  /** Breakglass for a server that is gone: no URL, no session, no shared flags, no default lists. Chats stay. */
+  forgetServer(): void {
+    this.loginAbort?.abort()
+    this.client?.close()
+    this.client = null
+    this.tokens.clear()
+    chats.resetSharing(this.db)
+    topics.clearDefaultShareWith(this.db)
+    this.settings.update({ server: { url: '', defaultShareWith: [] } })
+    setMeta(this.db, 'sync.server', '')
+    setMeta(this.db, 'sync.identity', '')
+    this.patch({ configured: false, connected: false, url: '', user: null, signingIn: false, error: null })
+    this.emit('chats:reloaded', { chats: chats.listChats(this.db), topics: topics.listTopics(this.db) })
+    console.log('[sync] server forgotten: sharing state cleared')
   }
 
   /** Nothing syncs while signed out, so nothing shows as shared; the next sign-in re-marks what the server lists. */
@@ -354,8 +373,14 @@ export class SyncService {
   /** Owner only: everyone else loses access; the server keeps the log so sharing again is a reopen. */
   async unshare(chatId: string): Promise<Chat> {
     if (!this.client) throw new Error('No sync server configured')
-    const env = await this.client.postEvent(chatId, { type: 'share.close' })
-    chats.setSyncSeq(this.db, chatId, env.seq)
+    try {
+      const env = await this.client.postEvent(chatId, { type: 'share.close' })
+      chats.setSyncSeq(this.db, chatId, env.seq)
+    } catch (err) {
+      // The server does not know the chat (wiped, or a stale flag): locally it is unshared either way.
+      if (!/Sync server (403|404|409)/.test((err as Error).message)) throw err
+      console.warn('[sync] stop sharing: server does not know the chat, clearing the local flag', (err as Error).message)
+    }
     this.stopSyncing(chatId)
     return chats.getChat(this.db, chatId)!
   }

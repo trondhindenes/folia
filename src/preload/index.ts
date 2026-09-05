@@ -13,7 +13,7 @@ const api: Api = {
   app: ns('app', ['info']),
   settings: ns('settings', ['get', 'update']),
   search: ns('search', ['status', 'download', 'reindex', 'query']),
-  sync: ns('sync', ['status', 'directory', 'access']),
+  sync: ns('sync', ['status', 'directory', 'access', 'forgetServer']),
   auth: ns('auth', ['signIn', 'cancelSignIn', 'signOut']),
   admin: ns('admin', ['users', 'updateUser', 'createInvite', 'groups', 'createGroup', 'deleteGroup', 'groupMembers', 'addGroupMember', 'removeGroupMember']),
   topics: ns('topics', ['list', 'create', 'update', 'remove']),

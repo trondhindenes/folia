@@ -170,3 +170,9 @@ export const pendingGrants = pgTable(
   },
   (t) => [primaryKey({ columns: [t.chatId, t.email] })]
 )
+
+/** Server-side key/value state, e.g. the instance id that identifies this database to clients. */
+export const serverMeta = pgTable('server_meta', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull()
+})
