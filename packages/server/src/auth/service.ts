@@ -52,6 +52,11 @@ export class AuthService {
     await this.db.insert(groups).values({ name: EVERYONE_GROUP, builtin: true }).onConflictDoNothing()
   }
 
+  async countUsers(): Promise<number> {
+    const [{ n }] = await this.db.select({ n: sql<number>`count(*)::int` }).from(users)
+    return n
+  }
+
   listUsers(): Promise<User[]> {
     return this.db.select().from(users).orderBy(asc(users.createdAt))
   }

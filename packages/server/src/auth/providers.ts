@@ -17,7 +17,7 @@ export interface IdentityProvider {
   kind: ProviderConfig['kind']
   label: string
   /** HTML fragment for the login page; `values` are the previously posted fields on error. */
-  form(loginId: string, values: Record<string, string>, error: string | null): string
+  form(loginId: string, values: Record<string, string>, error: string | null): Promise<string> | string
   /** Form providers: handle the POST. Return the signed-in user, or a message to show while something else finishes (an emailed link). */
   submit?(attempt: LoginAttempt, fields: Record<string, string>): Promise<User | { message: string }>
   /** Magic-link providers: the emailed link was opened. */
@@ -51,12 +51,21 @@ class PasswordProvider implements IdentityProvider {
     private readonly allowSelfSignup: boolean
   ) {}
 
-  form(loginId: string, v: Record<string, string>, error: string | null): string {
-    const signup = v.mode === 'signup' && this.allowSelfSignup
+  async form(loginId: string, v: Record<string, string>, error: string | null): Promise<string> {
+    // A server with no accounts yet opens on the create-account form, so the
+    // first person does not bounce off "wrong email or password".
+    const fresh = (await this.auth.countUsers()) === 0
+    const signup = this.allowSelfSignup && (v.mode === 'signup' || (fresh && v.mode !== 'signin'))
     const action = `/auth/login/${loginId}/${this.id}`
+    const freshHint = fresh
+      ? this.allowSelfSignup
+        ? '<p class="hint">This server has no accounts yet. The first account becomes the admin.</p>'
+        : '<p class="hint">This server has no accounts yet. Create the first one with the admin CLI (<code>admin users add</code>) or an invite link.</p>'
+      : ''
     return `
       <form method="post" action="${action}" class="card">
         <h2>${signup ? 'Create account' : 'Sign in'}</h2>
+        ${freshHint}
         ${error ? `<p class="error">${h(error)}</p>` : ''}
         <input type="hidden" name="mode" value="${signup ? 'signup' : 'signin'}">
         <label>Email <input name="email" type="email" required autofocus value="${h(v.email ?? '')}"></label>
@@ -80,7 +89,13 @@ class PasswordProvider implements IdentityProvider {
       return this.auth.createUser({ email, name: f.name ?? '', password })
     }
     const user = await this.auth.verifyPassword(email, password)
-    if (!user) throw new AuthError('Wrong email or password', 401)
+    if (!user) {
+      // With open sign-up anyone can create accounts, so pointing out a missing one gives nothing away.
+      if (this.allowSelfSignup && !(await this.auth.findUserByEmail(email))) {
+        throw new AuthError('No account with that email yet. Use "Create an account" below.', 401)
+      }
+      throw new AuthError('Wrong email or password', 401)
+    }
     return user
   }
 }

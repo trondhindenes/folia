@@ -98,6 +98,11 @@ export class AuthRoutes {
     return p
   }
 
+  /** Every provider's section; posted values and the error go only to the provider that produced them. */
+  private forms(loginId: string, values: Record<string, string>, error: string | null, from?: IdentityProvider): Promise<string[]> {
+    return Promise.all(this.providers.map((p) => p.form(loginId, !from || p === from ? values : {}, p === from ? error : null)))
+  }
+
   private provider(id: string): IdentityProvider {
     const p = this.providers.find((x) => x.id === id)
     if (!p) throw new HttpError(404, 'Unknown sign-in method')
@@ -166,7 +171,7 @@ export class AuthRoutes {
       if (!attempt) return html(res, 404, messagePage('Sign-in expired', 'Start again from the app.')), true
       if (attempt.status !== 'pending') return html(res, 200, donePage('this device')), true
       const values = Object.fromEntries(url.searchParams)
-      return html(res, 200, loginPage(attempt.clientName, this.providers.map((p) => p.form(loginId, values, null)))), true
+      return html(res, 200, loginPage(attempt.clientName, await this.forms(loginId, values, null))), true
     }
 
     // POST /auth/login/:id/claim: the app collects the token.
@@ -193,7 +198,7 @@ export class AuthRoutes {
       } catch (err) {
         if (!(err instanceof AuthError)) throw err
         this.log(`sign-in refused via ${provider.id} from ${clientIp(req)}: ${err.message}`)
-        return html(res, err.status, loginPage(attempt.clientName, this.providers.map((p) => p.form(loginId, {}, p === provider ? err.message : null)))), true
+        return html(res, err.status, loginPage(attempt.clientName, await this.forms(loginId, {}, err.message, provider))), true
       }
     }
 
@@ -217,7 +222,7 @@ export class AuthRoutes {
         if (!(err instanceof AuthError)) throw err
         this.log(`sign-in refused via ${provider.id} from ${ip}: ${err.message}`)
         const { password: _drop, ...values } = fields
-        return html(res, err.status, loginPage(attempt.clientName, this.providers.map((p) => p.form(loginId, p === provider ? values : {}, p === provider ? err.message : null)))), true
+        return html(res, err.status, loginPage(attempt.clientName, await this.forms(loginId, values, err.message, provider))), true
       }
     }
     return false
