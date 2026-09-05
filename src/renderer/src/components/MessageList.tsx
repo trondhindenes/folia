@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowDown, FileText } from 'lucide-react'
+import { AlertCircle, ArrowDown, FileText, Globe, Search } from 'lucide-react'
 import type { Message } from '@ai-chat-tool/protocol'
 import { Markdown } from './Markdown'
 import { MessageImages } from './MessageImages'
@@ -7,6 +7,7 @@ import { useStore } from '../store'
 
 export function MessageList({ messages }: { messages: Message[] }) {
   const openArtifact = useStore((s) => s.openArtifact)
+  const activity = useStore((s) => s.activity)
   const scroller = useRef<HTMLDivElement>(null)
   // Follow the stream only while the reader is at the bottom. Scrolling up
   // detaches; a new user message or the jump button re-attaches.
@@ -82,6 +83,26 @@ export function MessageList({ messages }: { messages: Message[] }) {
                 {m.status === 'streaming' && m.meta.remote && (
                   <div className="mt-1 text-[11px] text-muted">Claude is replying to {m.meta.author ?? 'someone else'}…</div>
                 )}
+                {m.status === 'streaming' && activity[m.id] && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2 py-1 text-[11px] text-muted">
+                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+                    <span className="max-w-[520px] truncate">{activity[m.id]}</span>
+                  </div>
+                )}
+                {m.status !== 'streaming' && m.meta.tools && m.meta.tools.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {m.meta.tools.map((t, i) => (
+                      <span
+                        key={i}
+                        title={t.detail}
+                        className="inline-flex max-w-[360px] items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] text-muted"
+                      >
+                        {t.name === 'WebSearch' ? <Search size={11} /> : <Globe size={11} />}
+                        <span className="truncate">{t.name === 'WebSearch' ? t.detail : hostname(t.detail)}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {m.status === 'error' && (
                   <div className="mt-2 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
                     <AlertCircle size={14} className="mt-0.5 shrink-0" />
@@ -117,4 +138,13 @@ export function MessageList({ messages }: { messages: Message[] }) {
       )}
     </div>
   )
+}
+
+function hostname(url: string): string {
+  try {
+    const u = new URL(url)
+    return u.hostname + (u.pathname !== '/' ? u.pathname : '')
+  } catch {
+    return url
+  }
 }

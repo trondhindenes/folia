@@ -22,12 +22,18 @@ export interface TurnInput {
   instructions?: string
   /** Set for shared chats: the sender's display name. User turns are then attributed by name. */
   author?: string
+  /** Allow WebSearch and WebFetch built-in tools. */
+  webAccess?: boolean
   artifacts: ArtifactBridge
   signal: AbortSignal
 }
 
 export interface TurnEvents {
   onDelta(text: string): void
+  /** A tool call started: name plus a one-line detail (query, URL). */
+  onToolUse(name: string, detail: string): void
+  /** Replace the live text with the authoritative text so far (after a completed block or a retried response). */
+  onReplace(text: string): void
   onSessionId(id: string): void
   onArtifactWritten(name: string): void
 }

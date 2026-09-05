@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { userInfo } from 'node:os'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { SearchSettings, ServerSettings, Settings } from '@ai-chat-tool/protocol'
+import type { AssistantSettings, SearchSettings, ServerSettings, Settings } from '@ai-chat-tool/protocol'
 import { dataRoot } from './storage/paths'
 
 function defaults(): Settings {
@@ -17,6 +17,9 @@ function defaults(): Settings {
       url: '',
       name: safeUserName(),
       clientId: randomUUID()
+    },
+    assistant: {
+      webAccess: true
     }
   }
 }
@@ -41,7 +44,8 @@ export class SettingsStore {
         const stored = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
         this.value = {
           search: { ...this.value.search, ...(stored.search ?? {}) },
-          server: { ...this.value.server, ...(stored.server ?? {}) }
+          server: { ...this.value.server, ...(stored.server ?? {}) },
+          assistant: { ...this.value.assistant, ...(stored.assistant ?? {}) }
         }
       } catch {
         // Corrupt settings file: fall back to defaults and overwrite on next save.
@@ -54,10 +58,11 @@ export class SettingsStore {
     return structuredClone(this.value)
   }
 
-  update(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings> }): Settings {
+  update(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings>; assistant?: Partial<AssistantSettings> }): Settings {
     this.value = {
       search: { ...this.value.search, ...(patch.search ?? {}) },
-      server: { ...this.value.server, ...(patch.server ?? {}) }
+      server: { ...this.value.server, ...(patch.server ?? {}) },
+      assistant: { ...this.value.assistant, ...(patch.assistant ?? {}) }
     }
     this.save()
     return this.get()

@@ -50,8 +50,10 @@ export type SyncEvent =
   | { type: 'artifact.write'; name: string; content: string; author: string; updatedAt: string }
   | { type: 'artifact.delete'; name: string; author: string }
 
-/** Ephemeral, never persisted. */
-export type RelayEvent = { type: 'turn.delta'; turnId: string; replyId: string; text: string }
+/** Ephemeral, never persisted. `turn.replace` resets the live reply text (retried responses). */
+export type RelayEvent =
+  | { type: 'turn.delta'; turnId: string; replyId: string; text: string }
+  | { type: 'turn.replace'; turnId: string; replyId: string; text: string }
 
 export interface Envelope {
   seq: number

@@ -17,6 +17,7 @@ export class SyncClient {
   constructor(
     readonly baseUrl: string,
     readonly clientId: string,
+    readonly name: string,
     private readonly handlers: SyncClientHandlers
   ) {}
 
@@ -26,7 +27,8 @@ export class SyncClient {
 
   connect(): void {
     if (this.closed || this.ws) return
-    const url = this.baseUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws'
+    const params = new URLSearchParams({ clientId: this.clientId, name: this.name })
+    const url = `${this.baseUrl.replace(/^http/, 'ws').replace(/\/$/, '')}/ws?${params}`
     let ws: WebSocket
     try {
       ws = new WebSocket(url)

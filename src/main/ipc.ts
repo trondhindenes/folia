@@ -101,6 +101,7 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
     // Run the turn in the background; the renderer follows along via events.
     void (async () => {
       const written: string[] = []
+      const tools: { name: string; detail: string }[] = []
       let streamed = ''
       try {
         const result = await provider.runTurn(
@@ -114,6 +115,7 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
             images: input.images,
             instructions: topic?.systemPrompt,
             author: chat.sharedAt ? settings.get().server.name : undefined,
+            webAccess: settings.get().assistant.webAccess,
             artifacts: artifactBridge(chat.id),
             signal: ac.signal
           },
@@ -124,14 +126,26 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
               sync.publishDelta(chat.id, userMessage.id, assistantMessage.id, text)
             },
             onSessionId: (id) => chats.setProviderSession(db, chat.id, id),
+            onReplace: (text) => {
+              streamed = text
+              emit('message:updated', { message: { ...assistantMessage, content: text } })
+              sync.publishReplace(chat.id, userMessage.id, assistantMessage.id, text)
+            },
+            onToolUse: (name, detail) => {
+              if (name !== 'WebSearch' && name !== 'WebFetch') return
+              tools.push({ name, detail })
+              const activity = name === 'WebSearch' ? `Searching the web: ${detail}` : `Reading ${detail}`
+              emit('message:activity', { chatId: chat.id, messageId: assistantMessage.id, activity })
+            },
             onArtifactWritten: (name) => written.push(artifacts.normalizeArtifactName(name))
           }
         )
         const finished = messages.finishMessage(db, assistantMessage.id, {
           content: result.text || streamed,
           status: 'complete',
-          meta: { artifacts: written, costUsd: result.costUsd, model: chat.model }
+          meta: { artifacts: written, costUsd: result.costUsd, model: chat.model, ...(tools.length ? { tools } : {}) }
         })
+        emit('message:activity', { chatId: chat.id, messageId: assistantMessage.id, activity: null })
         emit('message:updated', { message: finished })
         chats.touchChat(db, chat.id)
         search.indexMessages(chat.id, [userMessage.id, finished.id])
@@ -154,8 +168,9 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
           content: streamed,
           status: cancelled ? 'complete' : 'error',
           error: cancelled ? null : (err as Error).message,
-          meta: { artifacts: written, model: chat.model }
+          meta: { artifacts: written, model: chat.model, ...(tools.length ? { tools } : {}) }
         })
+        emit('message:activity', { chatId: chat.id, messageId: assistantMessage.id, activity: null })
         emit('message:updated', { message: finished })
         void sync.publishComplete(chat.id, userMessage.id, finished).catch(() => {})
       } finally {

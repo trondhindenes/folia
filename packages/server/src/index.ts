@@ -18,6 +18,33 @@ const SERVER_ID = randomUUID()
 const store = new Store(DATA_DIR)
 const subscriptions = new Map<WebSocket, Set<string>>()
 
+// ---- logging: one line per meaningful thing, never per streamed delta ----
+const names = new Map<string, string>() // clientId -> display name
+const streams = new Map<string, { chars: number; startedAt: number }>() // replyId -> progress
+const prompts = new Map<string, number>() // replyId -> prompt time
+
+function log(msg: string): void {
+  console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`)
+}
+
+function who(clientId: string): string {
+  return names.get(clientId) ?? clientId.slice(0, 8)
+}
+
+function chatLabel(chatId: string): string {
+  const title = store.getChat(chatId)?.title
+  return title ? `"${title.length > 40 ? title.slice(0, 37) + '...' : title}"` : chatId.slice(0, 8)
+}
+
+function short(text: string, n = 70): string {
+  const t = text.replace(/\s+/g, ' ').trim()
+  return t.length > n ? t.slice(0, n - 3) + '...' : t
+}
+
+function seconds(fromMs: number | undefined): string {
+  return fromMs ? ` in ${((Date.now() - fromMs) / 1000).toFixed(1)}s` : ''
+}
+
 function send(ws: WebSocket, msg: WsServerMessage): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
 }
@@ -67,17 +94,22 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
     if (method === 'GET' && parts[2] === 'events') {
       const since = Number(url.searchParams.get('since') ?? 0)
-      return json(res, 200, store.eventsSince(chatId, Number.isFinite(since) ? since : 0))
+      const events = store.eventsSince(chatId, Number.isFinite(since) ? since : 0)
+      if (events.length) log(`catch-up ${chatLabel(chatId)}: ${events.length} events after seq ${since}`)
+      return json(res, 200, events)
     }
     if (method === 'POST' && parts[2] === 'events') {
       const body = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString('utf8')) as PostEventBody
       if (!body.clientId || !body.event?.type) return json(res, 400, { error: 'clientId and event required' })
       try {
+        const isNew = !store.getChat(chatId)
         const envelope = store.append(chatId, body.clientId, body.event)
         broadcast(chatId, { type: 'event', envelope })
         if (body.event.type === 'chat.upsert') broadcast(null, { type: 'chat.listed', chat: store.getChat(chatId)! })
+        logEvent(chatId, body, isNew)
         return json(res, 201, envelope)
       } catch (err) {
+        log(`rejected event from ${who(body.clientId)} for ${chatId.slice(0, 8)}: ${(err as Error).message}`)
         return json(res, 409, { error: (err as Error).message })
       }
     }
@@ -85,6 +117,16 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const body = JSON.parse((await readBody(req, 1024 * 1024)).toString('utf8')) as PostRelayBody
       if (!body.clientId || !body.event?.type) return json(res, 400, { error: 'clientId and event required' })
       broadcast(chatId, { type: 'relay', envelope: { chatId, clientId: body.clientId, event: body.event } })
+      if (body.event.type === 'turn.replace') {
+        const s = streams.get(body.event.replyId)
+        if (s) log(`stream ${chatLabel(chatId)}: reply text reset (retry or new block)`)
+      } else if (body.event.type === 'turn.delta') {
+        const s = streams.get(body.event.replyId)
+        if (!s) {
+          streams.set(body.event.replyId, { chars: body.event.text.length, startedAt: Date.now() })
+          log(`stream ${chatLabel(chatId)}: ${who(body.clientId)}'s reply started${seconds(prompts.get(body.event.replyId))}`)
+        } else s.chars += body.event.text.length
+      }
       return json(res, 202, { ok: true })
     }
   }
@@ -93,7 +135,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     if (method === 'PUT' && parts.length === 1) {
       const mediaType = req.headers['content-type'] ?? 'application/octet-stream'
       const bytes = await readBody(req, MAX_BLOB_BYTES)
-      return json(res, 201, { hash: store.putBlob(bytes, mediaType) })
+      const hash = store.putBlob(bytes, mediaType)
+      log(`blob ${hash.slice(0, 10)} ${mediaType} ${(bytes.byteLength / 1024).toFixed(0)} KB`)
+      return json(res, 201, { hash })
     }
     if (method === 'GET' && parts[1]) {
       const blob = store.getBlob(parts[1])
@@ -106,6 +150,39 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   json(res, 404, { error: 'Not found' })
 }
 
+function logEvent(chatId: string, body: PostEventBody, isNew: boolean): void {
+  const ev = body.event
+  const by = who(body.clientId)
+  switch (ev.type) {
+    case 'chat.upsert':
+      log(`${isNew ? 'shared' : 'updated'} ${chatLabel(chatId)} by ${by}`)
+      return
+    case 'turn.prompt':
+      names.set(body.clientId, ev.author)
+      prompts.set(ev.replyId, Date.now())
+      log(`prompt ${chatLabel(chatId)}: ${ev.author} (${ev.text.length} chars${ev.images.length ? `, ${ev.images.length} image(s)` : ''})`)
+      return
+    case 'turn.complete': {
+      const s = streams.get(ev.replyId)
+      streams.delete(ev.replyId)
+      const started = prompts.get(ev.replyId)
+      prompts.delete(ev.replyId)
+      log(
+        ev.error
+          ? `failed ${chatLabel(chatId)}: reply for ${by}: ${short(ev.error)}`
+          : `reply ${chatLabel(chatId)}: ${ev.content.length} chars${s ? `, ${s.chars} streamed` : ''}${seconds(started)}${ev.artifacts.length ? `, wrote ${ev.artifacts.join(', ')}` : ''}`
+      )
+      return
+    }
+    case 'artifact.write':
+      log(`artifact ${chatLabel(chatId)}: ${ev.author} wrote ${ev.name} (${ev.content.length} chars)`)
+      return
+    case 'artifact.delete':
+      log(`artifact ${chatLabel(chatId)}: ${ev.author} deleted ${ev.name}`)
+      return
+  }
+}
+
 const server = createServer((req, res) => {
   handle(req, res).catch((err) => {
     console.error(err)
@@ -114,8 +191,14 @@ const server = createServer((req, res) => {
 })
 
 const wss = new WebSocketServer({ server, path: '/ws' })
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   subscriptions.set(ws, new Set())
+  const params = new URL(req.url ?? '/', 'http://localhost').searchParams
+  const clientId = params.get('clientId') ?? 'anonymous'
+  const name = params.get('name')
+  if (name) names.set(clientId, name)
+  const peer = req.socket.remoteAddress?.replace(/^::ffff:/, '') ?? '?'
+  log(`connected ${who(clientId)} from ${peer} (${subscriptions.size} online)`)
   send(ws, { type: 'hello', serverId: SERVER_ID })
   ws.on('message', (raw) => {
     let msg: WsClientMessage
@@ -125,12 +208,18 @@ wss.on('connection', (ws) => {
       return
     }
     const set = subscriptions.get(ws)!
-    if (msg.type === 'subscribe') for (const id of msg.chatIds) set.add(id)
+    if (msg.type === 'subscribe') {
+      for (const id of msg.chatIds) set.add(id)
+      if (msg.chatIds.length) log(`${who(clientId)} follows ${msg.chatIds.length} chat(s), ${set.size} total`)
+    }
     if (msg.type === 'unsubscribe') for (const id of msg.chatIds) set.delete(id)
   })
-  ws.on('close', () => subscriptions.delete(ws))
+  ws.on('close', () => {
+    subscriptions.delete(ws)
+    log(`disconnected ${who(clientId)} (${subscriptions.size} online)`)
+  })
 })
 
 server.listen(PORT, () => {
-  console.log(`[sync] listening on http://localhost:${PORT}  data=${DATA_DIR}`)
+  log(`listening on http://localhost:${PORT}  data=${DATA_DIR}  chats=${store.listChats().length}`)
 })

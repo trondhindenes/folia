@@ -95,6 +95,12 @@ export function attachmentUrl(chatId: string, file: string): string {
   return `attachment://${chatId}/${encodeURIComponent(file)}`
 }
 
+export interface ToolUseRecord {
+  name: string
+  /** Search query, URL, or similar one-line detail. */
+  detail: string
+}
+
 export interface MessageMeta {
   /** Artifact names written by the assistant during this turn. */
   artifacts?: string[]
@@ -104,6 +110,8 @@ export interface MessageMeta {
   author?: string
   /** True when the message was produced on another client and synced in. */
   remote?: boolean
+  /** Tool calls the assistant made while producing this message (web search, fetch). */
+  tools?: ToolUseRecord[]
   costUsd?: number
   model?: string
 }
@@ -157,9 +165,15 @@ export interface ServerSettings {
   clientId: string
 }
 
+export interface AssistantSettings {
+  /** Let the assistant search the web and fetch pages (WebSearch / WebFetch tools). */
+  webAccess: boolean
+}
+
 export interface Settings {
   search: SearchSettings
   server: ServerSettings
+  assistant: AssistantSettings
 }
 
 export interface SyncStatus {
@@ -294,7 +308,11 @@ export interface Api {
   }
   settings: {
     get(): Promise<Settings>
-    update(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings> }): Promise<Settings>
+    update(patch: {
+      search?: Partial<SearchSettings>
+      server?: Partial<ServerSettings>
+      assistant?: Partial<AssistantSettings>
+    }): Promise<Settings>
   }
   sync: {
     status(): Promise<SyncStatus>
@@ -322,6 +340,8 @@ export interface Api {
 export interface Events {
   'message:delta': { chatId: string; messageId: string; text: string }
   'message:updated': { message: Message }
+  /** Transient progress for a streaming reply, e.g. "Searching the web: …". */
+  'message:activity': { chatId: string; messageId: string; activity: string | null }
   'chat:updated': { chat: Chat }
   'artifacts:changed': { chatId: string }
   'search:status': { status: SearchStatus }

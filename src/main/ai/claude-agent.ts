@@ -12,12 +12,17 @@ Guidelines:
 - Use read_artifact / list_artifacts to look at existing artifacts before editing them, and write the complete updated file when you change one.
 - Use markdown formatting in replies.`
 
+const WEB_NOTE = `## Web access
+
+You can search the web with WebSearch and read pages with WebFetch. Use them when the question concerns current events, versions, prices, documentation, or anything you are not certain about. Cite sources as markdown links.`
+
 const GROUP_NOTE = `## Shared chat
 
 Several people take part in this chat. Each user turn starts with the author's name followed by a colon. Address the person who asked the latest question, and use the names when referring to what others said.`
 
-function systemPromptFor(instructions: string | undefined, group: boolean): string {
+function systemPromptFor(instructions: string | undefined, group: boolean, web: boolean): string {
   const parts = [SYSTEM_PROMPT]
+  if (web) parts.push(WEB_NOTE)
   if (group) parts.push(GROUP_NOTE)
   const extra = instructions?.trim()
   if (extra) parts.push(`## Topic instructions\n\nThe user has placed this chat in a topic with the following standing instructions. Follow them in every reply:\n\n${extra}`)
@@ -108,34 +113,73 @@ interface RunOutcome {
   error: string | null
 }
 
+/** Join two text blocks with a paragraph break unless one already provides one. */
+function joinBlocks(a: string, b: string): string {
+  if (!a) return b
+  if (!b) return a
+  return /\n$/.test(a) || /^\n/.test(b) ? a + b : a + '\n\n' + b
+}
+
 async function run(prompt: Prompt, options: Options, events: Partial<TurnEvents>): Promise<RunOutcome> {
-  let text = ''
+  // Deltas are for live display only. The authoritative reply is assembled from
+  // the completed text blocks the SDK emits as `assistant` messages: when the CLI
+  // retries a dropped API response it re-streams the text from the start, and
+  // appending every delta would duplicate it. Each new API response (message_start)
+  // resets the live text back to what has been committed so far.
+  let committed = ''
+  let live = ''
   let sessionId: string | null = null
   let costUsd = 0
   let error: string | null = null
-  // Text arrives both as stream deltas and in the final result. We stream
-  // deltas to the UI and trust the result text as the authoritative answer.
   for await (const m of query({ prompt, options }) as AsyncIterable<SDKMessage>) {
     if (m.type === 'system' && m.subtype === 'init') {
       sessionId = m.session_id
       events.onSessionId?.(m.session_id)
-    } else if (m.type === 'stream_event') {
+    } else if (m.type === 'assistant' && m.parent_tool_use_id === null) {
+      let changed = false
+      for (const block of m.message.content) {
+        if (block.type === 'tool_use') {
+          const input = block.input as Record<string, unknown>
+          const detail = String(input.query ?? input.url ?? input.name ?? '')
+          events.onToolUse?.(block.name, detail)
+        } else if (block.type === 'text' && block.text) {
+          committed = joinBlocks(committed, block.text)
+          changed = true
+        }
+      }
+      if (changed) {
+        live = ''
+        events.onReplace?.(committed)
+      }
+    } else if (m.type === 'stream_event' && m.parent_tool_use_id === null) {
       const ev = m.event
-      if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta' && m.parent_tool_use_id === null) {
-        text += ev.delta.text
+      if (ev.type === 'message_start') {
+        // A new API response (first request, follow-up after a tool call, or a retry).
+        if (live) {
+          live = ''
+          events.onReplace?.(committed)
+        }
+      } else if (ev.type === 'content_block_start' && ev.content_block.type === 'text') {
+        if (committed && !live && !/\n$/.test(committed)) {
+          live = '\n\n'
+          events.onDelta?.('\n\n')
+        }
+      } else if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+        live += ev.delta.text
         events.onDelta?.(ev.delta.text)
       }
     } else if (m.type === 'result') {
       costUsd = m.total_cost_usd
       if (m.subtype === 'success') {
-        if (!text) text = m.result
+        // Prefer committed blocks; fall back to whatever streamed, then the result summary.
+        if (!committed) committed = live.trim() || m.result
       } else {
         const details = m.errors.join("; ")
         error = details || `Model run failed (${m.subtype})`
       }
     }
   }
-  return { text, sessionId, costUsd, error }
+  return { text: committed || live, sessionId, costUsd, error }
 }
 
 export class ClaudeAgentProvider implements ChatProvider {
@@ -146,11 +190,18 @@ export class ClaudeAgentProvider implements ChatProvider {
     const base: Options = {
       cwd: input.cwd,
       model: input.model,
-      systemPrompt: { type: 'custom', prompt: systemPromptFor(input.instructions, !!input.author) },
+      systemPrompt: { type: 'custom', prompt: systemPromptFor(input.instructions, !!input.author, !!input.webAccess) },
       settingSources: [],
-      tools: [],
+      // Only our MCP server: without this the CLI also loads the user's claude.ai connectors.
+      strictMcpConfig: true,
+      tools: input.webAccess ? ['WebSearch', 'WebFetch'] : [],
       mcpServers: { artifacts: server },
-      allowedTools: ['mcp__artifacts__list_artifacts', 'mcp__artifacts__read_artifact', 'mcp__artifacts__write_artifact'],
+      allowedTools: [
+        'mcp__artifacts__list_artifacts',
+        'mcp__artifacts__read_artifact',
+        'mcp__artifacts__write_artifact',
+        ...(input.webAccess ? ['WebSearch', 'WebFetch'] : [])
+      ],
       permissionMode: 'dontAsk',
       includePartialMessages: true,
       abortController: abortControllerFrom(input.signal)
@@ -180,6 +231,7 @@ export class ClaudeAgentProvider implements ChatProvider {
         model: input.model,
         systemPrompt: { type: 'custom', prompt: input.system },
         settingSources: [],
+        strictMcpConfig: true,
         tools: [],
         maxTurns: 1,
         persistSession: false,

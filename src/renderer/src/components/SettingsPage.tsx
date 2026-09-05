@@ -62,6 +62,14 @@ export function SettingsPage() {
       </div>
       <div className="scroll-thin flex-1 overflow-y-auto px-8 py-6">
         <section className="mb-10 max-w-[640px]">
+          <h2 className="mb-1 text-base font-semibold">Assistant</h2>
+          <p className="mb-5 text-xs text-muted">What the assistant is allowed to do beyond replying and writing artifacts.</p>
+          <Row label="Web access" hint="Lets the assistant search the web and read pages when a question needs current information. Searches show up under the reply.">
+            <Toggle checked={settings.assistant.webAccess} onChange={(webAccess) => updateSettings({ assistant: { webAccess } })} />
+          </Row>
+        </section>
+
+        <section className="mb-10 max-w-[640px]">
           <h2 className="mb-1 text-base font-semibold">Collaboration server</h2>
           <p className="mb-5 text-xs text-muted">
             Prototype: no accounts and no access control. Every chat you share is visible to, and can be continued by, everyone

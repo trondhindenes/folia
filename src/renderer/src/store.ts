@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Artifact, Chat, CreateTopicInput, ImageAttachment, Message, ModelId, SearchSettings, SearchStatus, ServerSettings, Settings, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
+import type { Artifact, AssistantSettings, Chat, CreateTopicInput, ImageAttachment, Message, ModelId, SearchSettings, SearchStatus, ServerSettings, Settings, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
 
 interface State {
   ready: boolean
@@ -16,6 +16,8 @@ interface State {
   settings: Settings | null
   searchStatus: SearchStatus | null
   syncStatus: SyncStatus | null
+  /** Live progress text per streaming assistant message id. */
+  activity: Record<string, string>
   searchOpen: boolean
   /** Topic dialog: null = closed, 'new' = create, otherwise the topic id being edited. */
   topicDialog: string | null
@@ -37,7 +39,7 @@ interface State {
   toggleArtifactPanel(): void
   setError(msg: string | null): void
   setView(view: 'chat' | 'settings'): void
-  updateSettings(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings> }): Promise<void>
+  updateSettings(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings>; assistant?: Partial<AssistantSettings> }): Promise<void>
   shareChat(id: string): Promise<void>
   openSearch(): void
   closeSearch(): void
@@ -70,6 +72,7 @@ export const useStore = create<State>((set, get) => ({
   settings: null,
   searchStatus: null,
   syncStatus: null,
+  activity: {},
   searchOpen: false,
   topicDialog: null,
   readingMode: null,
@@ -86,6 +89,14 @@ export const useStore = create<State>((set, get) => ({
 
     window.events.on('search:status', ({ status }) => set({ searchStatus: status }))
     window.events.on('sync:status', ({ status }) => set({ syncStatus: status }))
+    window.events.on('message:activity', ({ messageId, activity }) => {
+      set((s) => {
+        const next = { ...s.activity }
+        if (activity) next[messageId] = activity
+        else delete next[messageId]
+        return { activity: next }
+      })
+    })
 
     window.events.on('message:delta', ({ chatId, messageId, text }) => {
       set((s) => {

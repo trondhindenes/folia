@@ -12,6 +12,7 @@ Electron desktop client for AI chats and research. See README.md for concepts an
 - Main owns all data and model access. The renderer never touches the filesystem or the SDK.
 - Streaming replies: main emits `message:delta` then a final `message:updated`; the store applies both.
 - Per-turn instructions (topic system prompt) travel as `TurnInput.instructions`; the base prompt lives in `src/main/ai/claude-agent.ts`. Never persist composed prompts.
+- Agent SDK sessions always run with `strictMcpConfig: true` so the user's claude.ai connectors are never loaded; only the in-process artifacts MCP server and, when enabled, the built-in WebSearch/WebFetch tools are available.
 - Model access goes through the `ChatProvider` interface in `src/main/ai/provider.ts`. Do not import the Agent SDK outside `src/main/ai/`.
 - Schema changes: append a new SQL string to `MIGRATIONS` in `src/main/db/index.ts`; never edit an existing one.
 - Tags are keywords (`value` empty); never put provenance or paths in tags, use `Chat.metadata`. Metadata is indexed via the `meta` field in `src/main/search/documents.ts`.

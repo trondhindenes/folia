@@ -69,12 +69,12 @@ export class SyncService {
   apply(): void {
     const s = this.settings.get().server
     const url = s.url.trim()
-    if (this.client && this.client.baseUrl === url) return
+    if (this.client && this.client.baseUrl === url && this.client.name === s.name) return
     this.client?.close()
     this.client = null
     this.patch({ configured: !!url, connected: false, url, name: s.name, error: null })
     if (!url) return
-    const client = new SyncClient(url, s.clientId, {
+    const client = new SyncClient(url, s.clientId, s.name, {
       onOpen: () => {
         this.patch({ connected: true, error: null })
         void this.catchUpAll()
@@ -216,6 +216,15 @@ export class SyncService {
       }, 100)
     }
     this.deltaBuffers.set(replyId, buf)
+  }
+
+  /** Reset the live reply text on other clients; drops any pending delta batch first. */
+  publishReplace(chatId: string, turnId: string, replyId: string, text: string): void {
+    if (!this.client || !this.isShared(chatId)) return
+    const buf = this.deltaBuffers.get(replyId)
+    if (buf?.timer) clearTimeout(buf.timer)
+    this.deltaBuffers.delete(replyId)
+    void this.client.relay(chatId, { type: 'turn.replace', turnId, replyId, text }).catch(() => {})
   }
 
   async publishComplete(chatId: string, turnId: string, reply: Message): Promise<void> {
@@ -393,9 +402,12 @@ export class SyncService {
 
   private applyRelay(env: RelayEnvelope): void {
     if (env.clientId === this.settings.get().server.clientId) return
+    const reply = messages.getMessage(this.db, env.event.replyId)
+    if (reply?.status !== 'streaming') return
     if (env.event.type === 'turn.delta') {
-      const reply = messages.getMessage(this.db, env.event.replyId)
-      if (reply?.status === 'streaming') this.emit('message:delta', { chatId: env.chatId, messageId: env.event.replyId, text: env.event.text })
+      this.emit('message:delta', { chatId: env.chatId, messageId: env.event.replyId, text: env.event.text })
+    } else if (env.event.type === 'turn.replace') {
+      this.emit('message:updated', { message: { ...reply, content: env.event.text } })
     }
   }
 

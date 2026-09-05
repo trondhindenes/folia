@@ -48,6 +48,13 @@ The Claude Agent SDK keeps its own session transcripts under `~/.claude/projects
 the chat directory. If a session can't be resumed the app rebuilds context from its own
 message history, so the SQLite database is the source of truth.
 
+## Web access
+
+Settings has an "Assistant" section with a Web access toggle, on by default. When on, the
+assistant can use the Agent SDK's built-in WebSearch and WebFetch tools. Searches and fetched
+pages are shown under the reply while it streams and as chips afterwards. The turn's system
+prompt tells the model to cite sources.
+
 ## Images
 
 Paste, drop, or attach images in the composer (up to 8 per message). Large images are downscaled
