@@ -89,7 +89,7 @@ export function ChatHeader({ chat }: { chat: Chat }) {
             onClick={() => shareChat(chat.id)}
             disabled={!syncStatus?.connected}
             className="no-drag inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-muted"
-            title={syncStatus?.connected ? 'Publish this chat to the sync server' : 'Connect to a sync server in Settings to share'}
+            title={syncStatus?.connected ? 'Publish this chat to the sync server' : 'Sign in to a sync server in Settings to share'}
           >
             <Share2 size={13} /> Share
           </button>

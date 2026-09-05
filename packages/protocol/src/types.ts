@@ -1,3 +1,4 @@
+import type { UserInfo } from './sync'
 // Domain model shared between main, preload and renderer.
 // This is also the contract the future server API will expose.
 
@@ -159,8 +160,6 @@ export interface SearchSettings {
 export interface ServerSettings {
   /** Base URL of the sync server, empty when not configured. */
   url: string
-  /** Display name shown to other participants. */
-  name: string
   /** Stable id of this installation; the server echoes it on our own events. */
   clientId: string
 }
@@ -180,7 +179,10 @@ export interface SyncStatus {
   configured: boolean
   connected: boolean
   url: string
-  name: string
+  /** Who we are on the server; null when signed out. */
+  user: UserInfo | null
+  /** A browser sign-in is in progress. */
+  signingIn: boolean
   error: string | null
 }
 
@@ -316,6 +318,12 @@ export interface Api {
   }
   sync: {
     status(): Promise<SyncStatus>
+  }
+  auth: {
+    /** Opens the server's sign-in page in the browser and resolves once the app holds a session. */
+    signIn(): Promise<UserInfo>
+    cancelSignIn(): Promise<void>
+    signOut(): Promise<void>
   }
   search: {
     status(): Promise<SearchStatus>

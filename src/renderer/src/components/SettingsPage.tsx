@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Download, RefreshCw } from 'lucide-react'
+import { ArrowLeft, Download, LogIn, LogOut, RefreshCw } from 'lucide-react'
 import type { SearchServerState } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
@@ -31,15 +31,21 @@ export function SettingsPage() {
   const setError = useStore((s) => s.setError)
   const [port, setPort] = useState(String(settings?.search.port ?? 8108))
   const [serverUrl, setServerUrl] = useState(settings?.server.url ?? '')
-  const [displayName, setDisplayName] = useState(settings?.server.name ?? '')
   const [busy, setBusy] = useState<'download' | 'reindex' | null>(null)
 
   useEffect(() => setPort(String(settings?.search.port ?? 8108)), [settings?.search.port])
   useEffect(() => setServerUrl(settings?.server.url ?? ''), [settings?.server.url])
-  useEffect(() => setDisplayName(settings?.server.name ?? ''), [settings?.server.name])
 
   if (!settings || !status) return null
   const s = settings.search
+
+  async function auth(fn: () => Promise<unknown>) {
+    try {
+      await fn()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
 
   async function run(kind: 'download' | 'reindex', fn: () => Promise<void>) {
     setBusy(kind)
@@ -72,8 +78,8 @@ export function SettingsPage() {
         <section className="mb-10 max-w-[640px]">
           <h2 className="mb-1 text-base font-semibold">Collaboration server</h2>
           <p className="mb-5 text-xs text-muted">
-            Prototype: no accounts and no access control. Every chat you share is visible to, and can be continued by, everyone
-            connected to the same server. Models still run on each person's own machine.
+            Sign in to share chats with other people on the same server. Every shared chat is still visible to everyone signed in;
+            per-person sharing is coming. Models keep running on each person's own machine.
           </p>
           <Row label="Server URL" hint="Leave empty to work purely locally. Run one with `pnpm server` (http://localhost:8787).">
             <input
@@ -84,18 +90,53 @@ export function SettingsPage() {
               className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
             />
           </Row>
-          <Row label="Display name" hint="Shown next to your messages in shared chats.">
-            <input
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              onBlur={() => displayName.trim() && displayName !== settings.server.name && void updateSettings({ server: { name: displayName.trim() } })}
-              className="w-48 rounded-md border border-line bg-paper px-2 py-1 text-sm outline-none focus:border-accent"
-            />
+          <Row
+            label="Account"
+            hint={
+              sync?.user
+                ? `${sync.user.email} · ${sync.user.role === 'admin' ? 'server admin' : 'user'}`
+                : 'Sign-in opens in your browser. The first person to sign in on a new server becomes its admin.'
+            }
+          >
+            {sync?.user ? (
+              <div className="flex items-center gap-3 text-sm">
+                <span className="font-medium">{sync.user.name}</span>
+                <button
+                  onClick={() => void auth(() => window.api.auth.signOut())}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent"
+                >
+                  <LogOut size={14} /> Sign out
+                </button>
+              </div>
+            ) : sync?.signingIn ? (
+              <div className="flex items-center gap-3 text-sm text-muted">
+                Waiting for the browser…
+                <button
+                  onClick={() => void auth(() => window.api.auth.cancelSignIn())}
+                  className="rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => void auth(() => window.api.auth.signIn())}
+                disabled={!sync?.configured}
+                className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent disabled:opacity-40"
+              >
+                <LogIn size={14} /> Sign in
+              </button>
+            )}
           </Row>
           <Row label="Connection">
             <div className="flex items-center gap-2 text-sm">
-              <span className={cx('inline-block h-2.5 w-2.5 rounded-full', !sync?.configured ? 'bg-gray-300' : sync.connected ? 'bg-emerald-500' : 'bg-amber-400 animate-pulse')} />
-              {!sync?.configured ? 'Not configured' : sync.connected ? 'Connected' : 'Connecting…'}
+              <span
+                className={cx(
+                  'inline-block h-2.5 w-2.5 rounded-full',
+                  !sync?.configured || !sync.user ? 'bg-gray-300' : sync.connected ? 'bg-emerald-500' : 'bg-amber-400 animate-pulse'
+                )}
+              />
+              {!sync?.configured ? 'Not configured' : !sync.user ? 'Signed out' : sync.connected ? 'Connected' : 'Connecting…'}
             </div>
           </Row>
           {sync?.error && <Note tone="error">{sync.error}</Note>}

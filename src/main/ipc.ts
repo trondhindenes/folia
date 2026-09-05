@@ -114,7 +114,7 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
             userText: input.text,
             images: input.images,
             instructions: topic?.systemPrompt,
-            author: chat.sharedAt ? settings.get().server.name : undefined,
+            author: chat.sharedAt ? sync.myName : undefined,
             webAccess: settings.get().assistant.webAccess,
             artifacts: artifactBridge(chat.id),
             signal: ac.signal
@@ -196,6 +196,11 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
     },
     sync: {
       status: () => sync.getStatus()
+    },
+    auth: {
+      signIn: () => sync.signIn(),
+      cancelSignIn: () => sync.cancelSignIn(),
+      signOut: () => sync.signOut()
     },
     search: {
       status: () => search.getStatus(),

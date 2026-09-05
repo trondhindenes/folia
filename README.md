@@ -102,10 +102,34 @@ set `DATABASE_URL` for anything else. Migrations under `packages/server/drizzle/
 startup. If you ran the server before it used Postgres, move the old `log.db` once with
 `pnpm --filter @ai-chat-tool/server db:import-sqlite`.
 
-Then in Settings, set the server URL and a display name. "Share" in a chat header uploads its
-history and artifacts and subscribes to changes. Chats shared by others appear in the sidebar with
-a people icon. There is no auth and no access control yet: everything on the server is visible to
-every connected client.
+Then in Settings, set the server URL and choose Sign in. The app opens the server's sign-in page in
+your browser; once you are signed in there, the app picks up a session token and stores it encrypted
+with the OS keychain (never in `settings.json`). "Share" in a chat header uploads the chat's history
+and artifacts and subscribes to changes. Chats shared by others appear in the sidebar with a people
+icon. Access control is not there yet: every shared chat is visible to everyone signed in on the
+server. Per-user and per-group sharing is the next step (`docs/plans/auth-and-sharing.md`).
+
+### Server accounts
+
+Without a `config.yml` the server runs with development defaults: email and password sign-in with
+open self-signup on `http://localhost`. The first person to sign in becomes the server admin; everyone
+after that is a regular user. For anything beyond your own machine copy
+`packages/server/config.example.yml` to `packages/server/config.yml` (or point `CONFIG` at it), set
+`publicUrl` (https, with TLS terminated in front of the server), turn self-signup off, and create
+accounts with the admin CLI or invite links:
+
+```sh
+pnpm --filter @ai-chat-tool/server admin users list
+pnpm --filter @ai-chat-tool/server admin users add alice@example.com --name Alice   # prompts for a password
+pnpm --filter @ai-chat-tool/server admin invites create bob@example.com             # prints a one-time link
+pnpm --filter @ai-chat-tool/server admin users promote bob@example.com
+```
+
+Passwords are hashed with scrypt. Session tokens are random, stored hashed on the server, expire
+after 30 days of inactivity, and can be revoked per device. The WebSocket sends the token as its
+first frame, so nothing sensitive travels in URLs and the server works behind any reverse proxy. A
+`dev` provider (any name, no secret) exists for local testing and is off unless enabled in config.
+OIDC providers (Microsoft 365, Auth0, generic) and trusted-header proxy login are planned.
 
 How it works: every shared chat is an append-only event log on the server with per-chat sequence
 numbers (`packages/protocol/src/sync.ts`). Turns are independent units (prompt + reply) ordered by
@@ -128,6 +152,7 @@ model and wire protocol, imported by both sides) and `packages/server` (sync ser
 ```
 packages/protocol/src/     domain model, IPC contract, sync wire protocol
 packages/server/src/       sync server: event log (Postgres via Drizzle), blob store, WebSocket fan-out
+packages/server/src/auth/  users, sessions, sign-in providers, login pages, admin routes; cli.ts is the admin CLI
 packages/server/drizzle/   generated SQL migrations (pnpm --filter @ai-chat-tool/server db:generate)
 src/main/
   db/                      better-sqlite3, migrations in code
@@ -140,8 +165,9 @@ src/main/
   search/service.ts        Typesense lifecycle + indexing queue (no-op when disabled)
   search/typesense-*.ts    binary download, process manager, client wrapper
   search/documents.ts      builds index documents from chats, messages, artifacts
-  sync/service.ts          publishes local changes to shared chats, applies remote events
-  sync/client.ts           HTTP + WebSocket client with reconnect
+  sync/service.ts          publishes local changes to shared chats, applies remote events, browser sign-in
+  sync/client.ts           HTTP + WebSocket client with reconnect and session token
+  auth/token-store.ts      server session token, encrypted with safeStorage
   ipc.ts                   ipcMain handlers, streaming events to renderer
 src/preload/               contextBridge: window.api, window.events
 src/renderer/src/          React UI, zustand store

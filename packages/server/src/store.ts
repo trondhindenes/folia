@@ -26,7 +26,7 @@ export class Store {
   }
 
   /** Append one event, assigning the next sequence number for the chat. */
-  append(chatId: string, clientId: string, event: SyncEvent): Promise<Envelope> {
+  append(chatId: string, clientId: string, userId: string | null, event: SyncEvent): Promise<Envelope> {
     return this.db.transaction(async (tx) => {
       const [row] = await tx.select({ seq: chats.seq, title: chats.title }).from(chats).where(eq(chats.chatId, chatId)).for('update')
       if (!row && event.type !== 'chat.upsert') throw new Error('Unknown chat; send chat.upsert first')
@@ -37,8 +37,8 @@ export class Store {
         .insert(chats)
         .values({ chatId, title, seq, updatedAt: now })
         .onConflictDoUpdate({ target: chats.chatId, set: { title, seq, updatedAt: now } })
-      await tx.insert(events).values({ chatId, seq, ts: now, clientId, event })
-      return { seq, chatId, ts: now.toISOString(), clientId, event }
+      await tx.insert(events).values({ chatId, seq, ts: now, clientId, userId, event })
+      return { seq, chatId, ts: now.toISOString(), clientId, userId, event }
     })
   }
 
@@ -49,6 +49,6 @@ export class Store {
       .where(and(eq(events.chatId, chatId), gt(events.seq, since)))
       .orderBy(asc(events.seq))
       .limit(limit)
-    return rows.map((r) => ({ seq: r.seq, chatId, ts: r.ts.toISOString(), clientId: r.clientId, event: r.event }))
+    return rows.map((r) => ({ seq: r.seq, chatId, ts: r.ts.toISOString(), clientId: r.clientId, userId: r.userId, event: r.event }))
   }
 }

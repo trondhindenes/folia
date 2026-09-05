@@ -1,34 +1,56 @@
-import type { Envelope, RelayEvent, SharedChatListing, SyncEvent, WsClientMessage, WsServerMessage } from '@ai-chat-tool/protocol'
+import type {
+  ClaimLoginResponse,
+  Envelope,
+  LoginPollResponse,
+  MeResponse,
+  RelayEvent,
+  SharedChatListing,
+  StartLoginBody,
+  StartLoginResponse,
+  SyncEvent,
+  UserInfo,
+  WsClientMessage,
+  WsServerMessage
+} from '@ai-chat-tool/protocol'
 
 export interface SyncClientHandlers {
   onMessage(msg: WsServerMessage): void
-  onOpen(): void
+  /** The socket is authenticated; the server told us who we are. */
+  onOpen(user: UserInfo): void
   onClose(reason: string | null): void
+  /** The server no longer accepts our token. No reconnect follows. */
+  onUnauthorized(): void
 }
 
-/** HTTP + WebSocket access to one sync server, with automatic reconnect. */
+/**
+ * HTTP + WebSocket access to one sync server, with automatic reconnect.
+ * Every request carries the session token; the WebSocket sends it as its
+ * first frame. Without a token only the sign-in endpoints are usable.
+ */
 export class SyncClient {
   private ws: WebSocket | null = null
   private closed = false
   private retryMs = 1000
   private timer: NodeJS.Timeout | null = null
   private subscribed = new Set<string>()
+  private authenticated = false
 
   constructor(
     readonly baseUrl: string,
     readonly clientId: string,
-    readonly name: string,
+    private readonly token: () => string | null,
     private readonly handlers: SyncClientHandlers
   ) {}
 
   get connected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN
+    return this.ws?.readyState === WebSocket.OPEN && this.authenticated
   }
 
   connect(): void {
     if (this.closed || this.ws) return
-    const params = new URLSearchParams({ clientId: this.clientId, name: this.name })
-    const url = `${this.baseUrl.replace(/^http/, 'ws').replace(/\/$/, '')}/ws?${params}`
+    const token = this.token()
+    if (!token) return
+    const url = `${this.baseUrl.replace(/^http/, 'ws').replace(/\/$/, '')}/ws`
     let ws: WebSocket
     try {
       ws = new WebSocket(url)
@@ -38,19 +60,31 @@ export class SyncClient {
     }
     this.ws = ws
     ws.addEventListener('open', () => {
-      this.retryMs = 1000
+      this.send({ type: 'auth', token })
       if (this.subscribed.size) this.send({ type: 'subscribe', chatIds: [...this.subscribed] })
-      this.handlers.onOpen()
     })
     ws.addEventListener('message', (ev) => {
       try {
-        this.handlers.onMessage(JSON.parse(String(ev.data)) as WsServerMessage)
+        const msg = JSON.parse(String(ev.data)) as WsServerMessage
+        if (msg.type === 'hello') {
+          this.authenticated = true
+          this.retryMs = 1000
+          this.handlers.onOpen(msg.user)
+        }
+        this.handlers.onMessage(msg)
       } catch (err) {
         console.error('[sync] bad message', err)
       }
     })
     ws.addEventListener('close', (ev) => {
       this.ws = null
+      this.authenticated = false
+      if (this.closed) return // we hung up; not an error worth showing
+      if (ev.code === 4401) {
+        this.handlers.onClose('signed out')
+        this.handlers.onUnauthorized()
+        return
+      }
       this.scheduleReconnect(ev.reason || `closed (${ev.code})`)
     })
     ws.addEventListener('error', () => {
@@ -73,6 +107,7 @@ export class SyncClient {
     if (this.timer) clearTimeout(this.timer)
     this.ws?.close()
     this.ws = null
+    this.authenticated = false
   }
 
   subscribe(chatIds: string[]): void {
@@ -87,14 +122,57 @@ export class SyncClient {
 
   // ---- HTTP ------------------------------------------------------------
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(this.baseUrl.replace(/\/$/, '') + path, init)
+  private async request<T>(path: string, init: RequestInit = {}, auth = true): Promise<T> {
+    const headers = new Headers(init.headers)
+    headers.set('accept', 'application/json')
+    const token = auth ? this.token() : null
+    if (auth && !token) throw new Error('Not signed in')
+    if (token) headers.set('authorization', `Bearer ${token}`)
+    const res = await fetch(this.baseUrl.replace(/\/$/, '') + path, { ...init, headers })
+    if (res.status === 401 && auth) {
+      this.handlers.onUnauthorized()
+      throw new Error('Signed out: the server rejected the session')
+    }
     if (!res.ok) {
       const body = await res.text().catch(() => '')
-      throw new Error(`Sync server ${res.status}: ${body || res.statusText}`)
+      let message = body || res.statusText
+      try {
+        message = (JSON.parse(body) as { error?: string }).error ?? message
+      } catch {
+        // plain text body
+      }
+      throw new Error(`Sync server ${res.status}: ${message}`)
     }
     return (await res.json()) as T
   }
+
+  private json(body: unknown): RequestInit {
+    return { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+  }
+
+  // ---- sign-in (no token) ------------------------------------------------
+
+  startLogin(body: StartLoginBody): Promise<StartLoginResponse> {
+    return this.request('/auth/login', this.json(body), false)
+  }
+
+  pollLogin(loginId: string): Promise<LoginPollResponse> {
+    return this.request(`/auth/login/${loginId}`, {}, false)
+  }
+
+  claimLogin(loginId: string, verifier: string): Promise<ClaimLoginResponse> {
+    return this.request(`/auth/login/${loginId}/claim`, this.json({ verifier }), false)
+  }
+
+  logout(): Promise<unknown> {
+    return this.request('/auth/logout', { method: 'POST' })
+  }
+
+  me(): Promise<MeResponse> {
+    return this.request('/me')
+  }
+
+  // ---- chats --------------------------------------------------------------
 
   listChats(): Promise<SharedChatListing[]> {
     return this.request('/chats')
@@ -105,19 +183,11 @@ export class SyncClient {
   }
 
   postEvent(chatId: string, event: SyncEvent): Promise<Envelope> {
-    return this.request(`/chats/${chatId}/events`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ clientId: this.clientId, event })
-    })
+    return this.request(`/chats/${chatId}/events`, this.json({ clientId: this.clientId, event }))
   }
 
   relay(chatId: string, event: RelayEvent): Promise<unknown> {
-    return this.request(`/chats/${chatId}/relay`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ clientId: this.clientId, event })
-    })
+    return this.request(`/chats/${chatId}/relay`, this.json({ clientId: this.clientId, event }))
   }
 
   async putBlob(bytes: Buffer, mediaType: string): Promise<string> {
@@ -130,7 +200,10 @@ export class SyncClient {
   }
 
   async getBlob(hash: string): Promise<{ bytes: Buffer; mediaType: string }> {
-    const res = await fetch(`${this.baseUrl.replace(/\/$/, '')}/blobs/${hash}`)
+    const token = this.token()
+    if (!token) throw new Error('Not signed in')
+    const res = await fetch(`${this.baseUrl.replace(/\/$/, '')}/blobs/${hash}`, { headers: { authorization: `Bearer ${token}` } })
+    if (res.status === 401) this.handlers.onUnauthorized()
     if (!res.ok) throw new Error(`Blob ${hash} not found on server`)
     return { bytes: Buffer.from(await res.arrayBuffer()), mediaType: res.headers.get('content-type') ?? 'application/octet-stream' }
   }

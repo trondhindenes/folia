@@ -1,5 +1,7 @@
-import { randomUUID } from 'node:crypto'
+import { shell } from 'electron'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type {
   BlobRef,
@@ -14,6 +16,7 @@ import type {
   StoredImage,
   SyncEvent,
   SyncStatus,
+  UserInfo,
   WsServerMessage
 } from '@ai-chat-tool/protocol'
 import type { Db } from '../db'
@@ -24,11 +27,26 @@ import * as messages from '../repos/messages'
 import * as artifacts from '../repos/artifacts'
 import * as topics from '../repos/topics'
 import { attachmentsDir } from '../storage/paths'
+import { TokenStore } from '../auth/token-store'
 import { SyncClient } from './client'
 
 type Emit = <E extends keyof Events>(event: E, payload: Events[E]) => void
 
 const EXT: Record<ImageMediaType, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
+const LOGIN_POLL_MS = 2000
+const LOGIN_TIMEOUT_MS = 10 * 60 * 1000
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(done, ms)
+    function done(): void {
+      clearTimeout(t)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    signal.addEventListener('abort', done)
+  })
+}
 
 /**
  * Keeps shared chats in step with the sync server. Local writes to shared
@@ -41,6 +59,8 @@ export class SyncService {
   private status: SyncStatus
   private deltaBuffers = new Map<string, { turnId: string; text: string; timer: NodeJS.Timeout | null }>()
   private catchingUp = new Set<string>()
+  private readonly tokens = new TokenStore()
+  private loginAbort: AbortController | null = null
 
   constructor(
     private readonly db: Db,
@@ -49,7 +69,7 @@ export class SyncService {
     private readonly emit: Emit
   ) {
     const s = settings.get().server
-    this.status = { configured: !!s.url, connected: false, url: s.url, name: s.name, error: null }
+    this.status = { configured: !!s.url, connected: false, url: s.url, user: this.storedUser(s.url), signingIn: false, error: null }
   }
 
   getStatus(): SyncStatus {
@@ -61,30 +81,108 @@ export class SyncService {
     this.emit('sync:status', { status: this.getStatus() })
   }
 
-  private get myName(): string {
-    return this.settings.get().server.name || 'me'
+  /** How our messages are attributed on shared chats. The server overrides it with the profile anyway. */
+  get myName(): string {
+    return this.status.user?.name ?? 'me'
   }
 
-  /** (Re)connect according to settings. Safe to call repeatedly. */
+  private token(url: string): string | null {
+    const stored = this.tokens.get()
+    return stored && stored.url === url ? stored.token : null
+  }
+
+  private storedUser(url: string): UserInfo | null {
+    const stored = this.tokens.get()
+    return stored && stored.url === url ? stored.user : null
+  }
+
+  /** (Re)connect according to settings and the stored session. Safe to call repeatedly. */
   apply(): void {
     const s = this.settings.get().server
     const url = s.url.trim()
-    if (this.client && this.client.baseUrl === url && this.client.name === s.name) return
+    if (this.client && this.client.baseUrl === url) return
+    this.reconnect(url, s.clientId)
+  }
+
+  private reconnect(url: string, clientId: string): void {
     this.client?.close()
     this.client = null
-    this.patch({ configured: !!url, connected: false, url, name: s.name, error: null })
+    this.patch({ configured: !!url, connected: false, url, user: this.storedUser(url), error: null })
     if (!url) return
-    const client = new SyncClient(url, s.clientId, s.name, {
-      onOpen: () => {
-        this.patch({ connected: true, error: null })
+    const client = new SyncClient(url, clientId, () => this.token(url), {
+      onOpen: (user) => {
+        const stored = this.tokens.get()
+        if (stored && stored.url === url) this.tokens.set({ ...stored, user })
+        this.patch({ connected: true, user, error: null })
         void this.catchUpAll()
       },
       onClose: (reason) => this.patch({ connected: false, error: reason }),
+      onUnauthorized: () => {
+        if (this.token(url)) this.tokens.clear()
+        this.patch({ connected: false, user: null, error: 'Signed out: the server no longer accepts this session' })
+      },
       onMessage: (msg) => this.onMessage(msg)
     })
     this.client = client
     client.subscribe(chats.listSharedChats(this.db).map((c) => c.id))
     client.connect()
+  }
+
+  // ---- sign-in ---------------------------------------------------------
+
+  /**
+   * Browser hand-off: register a login attempt, open the server's page, poll
+   * until the person has signed in there, then claim the token with the
+   * verifier only this process knows.
+   */
+  async signIn(): Promise<UserInfo> {
+    const s = this.settings.get().server
+    const url = s.url.trim()
+    if (!url || !this.client) throw new Error('Set the server URL first')
+    this.loginAbort?.abort()
+    const ac = new AbortController()
+    this.loginAbort = ac
+    this.patch({ signingIn: true, error: null })
+    try {
+      const loginId = randomUUID()
+      const verifier = randomBytes(32).toString('base64url')
+      const started = await this.client.startLogin({
+        loginId,
+        verifierHash: createHash('sha256').update(verifier).digest('hex'),
+        clientId: s.clientId,
+        clientName: `${hostname()} (${process.platform})`
+      })
+      await shell.openExternal(started.url)
+      const deadline = Date.now() + LOGIN_TIMEOUT_MS
+      for (;;) {
+        await sleep(LOGIN_POLL_MS, ac.signal)
+        if (ac.signal.aborted) throw new Error('Sign-in cancelled')
+        if (Date.now() > deadline) throw new Error('Sign-in timed out; try again')
+        const { status } = await this.client.pollLogin(loginId)
+        if (status === 'complete') break
+      }
+      const { token, user } = await this.client.claimLogin(loginId, verifier)
+      this.tokens.set({ url, token, user })
+      this.patch({ signingIn: false, user })
+      this.reconnect(url, s.clientId)
+      return user
+    } catch (err) {
+      this.patch({ signingIn: false, error: (err as Error).message })
+      throw err
+    } finally {
+      if (this.loginAbort === ac) this.loginAbort = null
+    }
+  }
+
+  cancelSignIn(): void {
+    this.loginAbort?.abort()
+  }
+
+  async signOut(): Promise<void> {
+    const s = this.settings.get().server
+    if (this.token(s.url.trim())) await this.client?.logout().catch(() => {})
+    this.tokens.clear()
+    this.reconnect(s.url.trim(), s.clientId)
   }
 
   stop(): void {

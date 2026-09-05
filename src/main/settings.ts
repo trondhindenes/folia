@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { userInfo } from 'node:os'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AssistantSettings, SearchSettings, ServerSettings, Settings } from '@ai-chat-tool/protocol'
@@ -15,20 +14,11 @@ function defaults(): Settings {
     },
     server: {
       url: '',
-      name: safeUserName(),
       clientId: randomUUID()
     },
     assistant: {
       webAccess: true
     }
-  }
-}
-
-function safeUserName(): string {
-  try {
-    return userInfo().username || 'me'
-  } catch {
-    return 'me'
   }
 }
 
@@ -42,9 +32,11 @@ export class SettingsStore {
     if (existsSync(this.file)) {
       try {
         const stored = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
+        // Older files carried a display name; the server profile owns that now.
+        const { url, clientId } = { ...this.value.server, ...(stored.server ?? {}) }
         this.value = {
           search: { ...this.value.search, ...(stored.search ?? {}) },
-          server: { ...this.value.server, ...(stored.server ?? {}) },
+          server: { url, clientId },
           assistant: { ...this.value.assistant, ...(stored.assistant ?? {}) }
         }
       } catch {

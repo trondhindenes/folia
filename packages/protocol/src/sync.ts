@@ -60,6 +60,8 @@ export interface Envelope {
   chatId: string
   ts: string
   clientId: string
+  /** Server-stamped id of the authenticated writer; null on events from before auth existed. */
+  userId: string | null
   event: SyncEvent
 }
 
@@ -76,15 +78,76 @@ export interface SharedChatListing {
   updatedAt: string
 }
 
-/** Messages from the client over the WebSocket. */
-export type WsClientMessage = { type: 'subscribe'; chatIds: string[] } | { type: 'unsubscribe'; chatIds: string[] }
+/** Messages from the client over the WebSocket. `auth` must be the first frame. */
+export type WsClientMessage =
+  | { type: 'auth'; token: string }
+  | { type: 'subscribe'; chatIds: string[] }
+  | { type: 'unsubscribe'; chatIds: string[] }
 
-/** Messages from the server over the WebSocket. */
+/** Messages from the server over the WebSocket. `hello` follows a successful `auth`. */
 export type WsServerMessage =
   | { type: 'event'; envelope: Envelope }
   | { type: 'relay'; envelope: RelayEnvelope }
   | { type: 'chat.listed'; chat: SharedChatListing }
-  | { type: 'hello'; serverId: string }
+  | { type: 'hello'; serverId: string; user: UserInfo }
+
+// ---- identity ------------------------------------------------------------
+
+export type ServerRole = 'admin' | 'user'
+
+export interface UserInfo {
+  id: string
+  email: string
+  name: string
+  role: ServerRole
+}
+
+/** One signed-in device. */
+export interface SessionInfo {
+  id: string
+  clientId: string
+  clientName: string
+  createdAt: string
+  lastSeenAt: string
+}
+
+export type LoginStatus = 'pending' | 'complete' | 'claimed'
+
+/**
+ * App sign-in hand-off: the app registers a login attempt, opens the returned
+ * URL in the system browser, polls until `complete`, then claims the token
+ * with the verifier only it knows.
+ */
+export interface StartLoginBody {
+  loginId: string
+  /** Hex SHA-256 of the verifier the app will present on claim. */
+  verifierHash: string
+  clientId: string
+  clientName: string
+}
+
+export interface StartLoginResponse {
+  url: string
+  expiresAt: string
+}
+
+export interface LoginPollResponse {
+  status: LoginStatus
+}
+
+export interface ClaimLoginBody {
+  verifier: string
+}
+
+export interface ClaimLoginResponse {
+  token: string
+  user: UserInfo
+}
+
+export interface MeResponse {
+  user: UserInfo
+  session: SessionInfo
+}
 
 export interface PostEventBody {
   clientId: string

@@ -1,0 +1,13 @@
+# Copy to config.yml (gitignored) or point CONFIG at it. `${VAR}` reads the environment.
+publicUrl: https://chat.example.com
+admins: [you@example.com]     # always admins; otherwise the first user to sign in is admin
+sessionDays: 30
+# allowInsecure: true         # only for http publicUrl on a trusted network
+
+auth:
+  providers:
+    password:
+      enabled: true
+      allowSelfSignup: false  # false: accounts come from the admin CLI or invite links
+    dev:
+      enabled: false          # any name signs in, no secret; local development only

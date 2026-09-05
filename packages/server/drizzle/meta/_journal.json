@@ -8,6 +8,13 @@
       "when": 1788588148108,
       "tag": "0000_graceful_greymalkin",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1788588850297,
+      "tag": "0001_cold_dust",
+      "breakpoints": true
     }
   ]
 }

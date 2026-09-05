@@ -10,13 +10,15 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:import-sqlite": "tsx scripts/import-sqlite.ts"
+    "db:import-sqlite": "tsx scripts/import-sqlite.ts",
+    "admin": "tsx src/cli.ts"
   },
   "dependencies": {
     "@ai-chat-tool/protocol": "workspace:*",
     "drizzle-orm": "^0.45.2",
     "postgres": "^3.4.9",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "yaml": "^2.9.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",

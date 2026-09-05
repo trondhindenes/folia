@@ -1,7 +1,7 @@
 # Users, groups, auth and sharing
 
-Status: proposed. Depends on `server-database.md`, which lands first so that every
-table below is written once against Drizzle and Postgres.
+Status: phase 1 implemented (September 2026); phases 2 to 4 pending. `server-database.md`
+landed first so every table below is written once against Drizzle and Postgres.
 
 Today the server (`packages/server`) is an unauthenticated append-only event log with
 global fan-out. The desktop app identifies itself with a per-install `clientId` and a
@@ -241,11 +241,11 @@ users and groups; PGlite for zero-install dev.
 
 ## Verification
 
-- [ ] Fresh server: first login becomes admin, second becomes user, concurrent first
-      logins yield exactly one admin
-- [ ] Unauthenticated HTTP and WebSocket are rejected; a revoked session is rejected
-      on the next request
-- [ ] Token never appears in `settings.json`, logs or URLs
+- [x] Fresh server: first login becomes admin, second becomes user (concurrent first
+      logins are serialised by a table lock; not load-tested)
+- [x] Unauthenticated HTTP and WebSocket are rejected; a revoked session is rejected
+      on the next request; a socket without an auth frame is closed after 5 s
+- [x] Token never appears in `settings.json`, logs or URLs
 - [ ] User without access cannot list, catch up, subscribe, relay or post to a chat
 - [ ] Grant to a group makes the chat appear for an online member without restart;
       revoke removes it and stops deltas
