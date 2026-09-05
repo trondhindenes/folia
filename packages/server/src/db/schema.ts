@@ -11,7 +11,9 @@ export const chats = pgTable('chats', {
   seq: integer('seq').notNull().default(0),
   updatedAt: ts('updated_at').notNull(),
   /** Whoever first published the chat; null for chats from before ownership existed. */
-  ownerId: uuid('owner_id')
+  ownerId: uuid('owner_id'),
+  /** Set while the owner has stopped sharing. */
+  closedAt: ts('closed_at')
 })
 
 export const events = pgTable(

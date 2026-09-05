@@ -11,7 +11,7 @@ export class Store {
     return (await this.db.$count(chats))
   }
 
-  async getChat(chatId: string): Promise<{ chatId: string; title: string; seq: number; updatedAt: Date; ownerId: string | null } | null> {
+  async getChat(chatId: string): Promise<{ chatId: string; title: string; seq: number; updatedAt: Date; ownerId: string | null; closedAt: Date | null } | null> {
     const [row] = await this.db.select().from(chats).where(eq(chats.chatId, chatId))
     return row ?? null
   }

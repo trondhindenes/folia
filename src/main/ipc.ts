@@ -250,6 +250,7 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
       share: (chatId, grants) => sync.share(chatId, grants),
       grant: (chatId, grant) => sync.grant(chatId, grant),
       revoke: (chatId, principal) => sync.revoke(chatId, principal),
+      unshare: (chatId) => sync.unshare(chatId),
       remove: (id) => {
         running.get(id)?.abort()
         chats.removeChat(db, id)

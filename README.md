@@ -113,9 +113,11 @@ artifacts, viewers only read. Set **Default share with** in Settings and Share b
 with a toast naming who got it and a link to change that. The `…` button next to Share always opens
 the picker. Once shared, the "Shared" badge opens the access list where the owner can add, change or
 revoke grants. You can also type an email address that has no account yet: the grant waits, marked
-pending, and turns into a real grant the moment that person signs in through any provider. Chats
-other people shared with you appear under "Shared with me" in the sidebar. When your access is
-revoked the local copy stays but stops syncing.
+pending, and turns into a real grant the moment that person signs in through any provider. "Stop
+sharing" in that dialog unpublishes the chat: everyone else loses access, you keep your copy, and
+sharing it again later reopens the same log on the server instead of re-uploading. Chats other
+people shared with you appear under "Shared with me" in the sidebar. When your access is revoked
+the local copy stays but stops syncing.
 
 Sharing changes are events in the chat's log like everything else, so every participant sees who
 has access; the server materialises them into an access table it enforces on every read and write.

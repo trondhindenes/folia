@@ -50,6 +50,7 @@ interface State {
   shareChat(id: string, grants?: Grant[]): Promise<void>
   grantAccess(chatId: string, grant: Grant): Promise<void>
   revokeAccess(chatId: string, principal: Principal): Promise<void>
+  unshareChat(chatId: string): Promise<void>
   openShareDialog(chatId: string | null): void
   setNotice(notice: State['notice']): void
   loadDirectory(): Promise<DirectoryResponse>
@@ -277,6 +278,16 @@ export const useStore = create<State>((set, get) => ({
   async revokeAccess(chatId, principal) {
     try {
       await window.api.chats.revoke(chatId, principal)
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async unshareChat(chatId) {
+    try {
+      const chat = await window.api.chats.unshare(chatId)
+      set((s) => ({ chats: upsert(s.chats, chat) }))
+      get().setNotice({ text: 'Sharing stopped. The chat stays here; others lost access.' })
     } catch (err) {
       set({ error: (err as Error).message })
     }

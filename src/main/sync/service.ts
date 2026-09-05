@@ -233,6 +233,18 @@ export class SyncService {
       for (const g of grants) await this.grant(chatId, g)
       return chats.getChat(this.db, chatId)!
     }
+    if (chats.getSyncSeq(this.db, chatId) > 0) {
+      // The server already holds this chat's log (sharing was stopped): reopen instead of re-uploading.
+      await this.post(chatId, { type: 'chat.upsert', chat: this.snapshot(chat) })
+      chats.setShared(this.db, chatId, new Date().toISOString())
+      chats.setSharing(this.db, chatId, { ownerId: this.status.user.id, ownerName: this.status.user.name, grants: [] })
+      this.client.subscribe([chatId])
+      await this.catchUp(chatId)
+      for (const g of grants) await this.grant(chatId, g)
+      const reopened = chats.getChat(this.db, chatId)!
+      this.emit('chat:updated', { chat: reopened })
+      return reopened
+    }
     await this.post(chatId, { type: 'chat.upsert', chat: this.snapshot(chat) })
     chats.setSharing(this.db, chatId, { ownerId: this.status.user.id, ownerName: this.status.user.name, grants: [] })
     const history = messages.listMessages(this.db, chatId)
@@ -282,6 +294,15 @@ export class SyncService {
     if (!this.client) throw new Error('No sync server configured')
     const env = await this.client.postEvent(chatId, { type: 'share.grant', principal: g.principal, role: g.role, label: g.label })
     this.applySharingEvent(chatId, env.event)
+  }
+
+  /** Owner only: everyone else loses access; the server keeps the log so sharing again is a reopen. */
+  async unshare(chatId: string): Promise<Chat> {
+    if (!this.client) throw new Error('No sync server configured')
+    const env = await this.client.postEvent(chatId, { type: 'share.close' })
+    chats.setSyncSeq(this.db, chatId, env.seq)
+    this.stopSyncing(chatId)
+    return chats.getChat(this.db, chatId)!
   }
 
   async revoke(chatId: string, principal: Principal): Promise<void> {
@@ -414,16 +435,23 @@ export class SyncService {
 
   /** A chat we can see exists or changed: sync it, and record who owns it. */
   private async listed(listing: SharedChatListing): Promise<void> {
+    if (listing.closed) return
     const local = chats.getChat(this.db, listing.chatId)
     if (!local || !local.sharedAt || local.sharing?.ownerName !== listing.ownerName) await this.catchUp(listing.chatId, listing)
   }
 
   /** We lost access: keep the local copy, stop syncing it. */
   private removed(chatId: string): void {
+    this.stopSyncing(chatId)
+  }
+
+  private stopSyncing(chatId: string): void {
     const chat = chats.getChat(this.db, chatId)
     if (!chat?.sharedAt) return
     chats.setShared(this.db, chatId, null)
-    chats.setSharing(this.db, chatId, null)
+    // Keep the owner so "shared by" still renders if it comes back; the grants are gone.
+    const cur = chats.getSharing(this.db, chatId)
+    chats.setSharing(this.db, chatId, cur ? { ...cur, grants: [] } : null)
     this.client?.unsubscribe([chatId])
     this.emit('chat:updated', { chat: chats.getChat(this.db, chatId)! })
   }
@@ -432,7 +460,7 @@ export class SyncService {
     if (!this.client) return
     try {
       const listed = await this.client.listChats()
-      for (const c of listed) await this.catchUp(c.chatId, c)
+      for (const c of listed) if (!c.closed) await this.catchUp(c.chatId, c)
     } catch (err) {
       this.patch({ error: (err as Error).message })
     }
@@ -576,6 +604,10 @@ export class SyncService {
       case 'share.revoke': {
         if (!chat) return
         this.applySharingEvent(chatId, event)
+        return
+      }
+      case 'share.close': {
+        if (chat) this.stopSyncing(chatId)
         return
       }
     }

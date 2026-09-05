@@ -327,6 +327,8 @@ export interface Api {
     grant(chatId: string, grant: Grant): Promise<void>
     /** Owner only: remove one grant. */
     revoke(chatId: string, principal: Principal): Promise<void>
+    /** Owner only: stop sharing; everyone else loses access, the local copy stays. */
+    unshare(chatId: string): Promise<Chat>
   }
   settings: {
     get(): Promise<Settings>

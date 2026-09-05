@@ -96,11 +96,14 @@ function actorOf(u: UserInfo): Actor {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Minimum role each event type needs on an existing chat. */
-function neededRole(ev: SyncEvent): ShareRole {
+function neededRole(ev: SyncEvent, closed: boolean): ShareRole {
   switch (ev.type) {
     case 'share.grant':
     case 'share.revoke':
+    case 'share.close':
       return 'owner'
+    case 'chat.upsert':
+      return closed ? 'owner' : 'member' // reopening is the owner's call
     default:
       return 'member'
   }
@@ -161,7 +164,9 @@ async function handleApi(req: Req, res: Res, url: URL, parts: string[], method: 
       if (!body.clientId || !body.event?.type) return json(res, 400, { error: 'clientId and event required' })
       const ev = body.event
       const existing = await store.getChat(chatId)
-      if (existing && !atLeast(role, neededRole(ev))) return json(res, 403, { error: role ? 'Your role on this chat does not allow that' : 'No access to this chat' })
+      if (existing && !atLeast(role, neededRole(ev, !!existing.closedAt))) return json(res, 403, { error: role ? 'Your role on this chat does not allow that' : 'No access to this chat' })
+      if (existing?.closedAt && ev.type !== 'chat.upsert' && ev.type !== 'share.close') return json(res, 409, { error: 'Sharing is stopped for this chat; share it again first' })
+      if (ev.type === 'share.close' && !existing) return json(res, 409, { error: 'Unknown chat' })
       if (!existing && ev.type !== 'chat.upsert') return json(res, 409, { error: 'Unknown chat; send chat.upsert first' })
       // The author is whoever holds the session, never what the client claims.
       if (ev.type === 'turn.prompt' || ev.type === 'artifact.write' || ev.type === 'artifact.delete') ev.author = by
@@ -190,9 +195,11 @@ async function handleApi(req: Req, res: Res, url: URL, parts: string[], method: 
         const envelope = await store.append(chatId, body.clientId, user.id, ev)
         if (ev.type === 'share.grant') await access.applyGrant(chatId, ev.principal, ev.role, user.id)
         if (ev.type === 'share.revoke') await access.applyRevoke(chatId, ev.principal)
+        if (ev.type === 'share.close') await access.close(chatId)
+        if (ev.type === 'chat.upsert' && existing?.closedAt) await access.reopen(chatId)
         broadcast(chatId, { type: 'event', envelope })
         if (ev.type === 'chat.upsert' || ev.type === 'share.grant') await announce(chatId)
-        if (ev.type === 'share.revoke') await evict(chatId)
+        if (ev.type === 'share.revoke' || ev.type === 'share.close') await evict(chatId)
         await logEvent(chatId, body, by, !existing)
         return json(res, 201, envelope)
       } catch (err) {
@@ -272,6 +279,9 @@ async function logEvent(chatId: string, body: PostEventBody, by: string, isNew: 
       return
     case 'share.revoke':
       log(`share ${label}: ${by} revoked ${ev.principal.type} ${ev.label}`)
+      return
+    case 'share.close':
+      log(`share ${label}: ${by} stopped sharing`)
       return
   }
 }

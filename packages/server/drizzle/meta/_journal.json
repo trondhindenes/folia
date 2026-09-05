@@ -36,6 +36,13 @@
       "when": 1788595502035,
       "tag": "0004_goofy_plazm",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1788597437274,
+      "tag": "0005_bouncy_starhawk",
+      "breakpoints": true
     }
   ]
 }

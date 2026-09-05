@@ -17,7 +17,7 @@ const api: Api = {
   auth: ns('auth', ['signIn', 'cancelSignIn', 'signOut']),
   admin: ns('admin', ['users', 'updateUser', 'createInvite', 'groups', 'createGroup', 'deleteGroup', 'groupMembers', 'addGroupMember', 'removeGroupMember']),
   topics: ns('topics', ['list', 'create', 'update', 'remove']),
-  chats: ns('chats', ['list', 'get', 'create', 'update', 'remove', 'messages', 'send', 'cancel', 'summarize', 'share', 'grant', 'revoke']),
+  chats: ns('chats', ['list', 'get', 'create', 'update', 'remove', 'messages', 'send', 'cancel', 'summarize', 'share', 'grant', 'revoke', 'unshare']),
   claudeSessions: ns('claudeSessions', ['list', 'import']),
   artifacts: ns('artifacts', ['list', 'read', 'write', 'remove', 'revealInFinder'])
 }

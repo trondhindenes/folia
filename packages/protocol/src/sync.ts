@@ -52,6 +52,8 @@ export type SyncEvent =
   /** Sharing changes are events too, so every participant sees who has access. `label` is stamped by the server. */
   | { type: 'share.grant'; principal: Principal; role: GrantRole; label: string }
   | { type: 'share.revoke'; principal: Principal; label: string }
+  /** Owner stops sharing: every grant is dropped and only the owner (and admins) still see the chat. A later chat.upsert by the owner reopens it. */
+  | { type: 'share.close' }
 
 /** Ephemeral, never persisted. `turn.replace` resets the live reply text (retried responses). */
 export type RelayEvent =
@@ -84,6 +86,8 @@ export interface SharedChatListing {
   ownerName: string | null
   /** The caller's role on this chat. */
   role: ShareRole
+  /** The owner stopped sharing; the log is kept, nothing syncs until it is reopened. */
+  closed: boolean
 }
 
 /** Messages from the client over the WebSocket. `auth` must be the first frame. */

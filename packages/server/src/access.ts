@@ -61,9 +61,10 @@ export class AccessService {
 
   async roleFor(chatId: string, actor: Actor): Promise<ShareRole | null> {
     if (actor.role === 'admin') return 'owner'
-    const [chat] = await this.db.select({ ownerId: chats.ownerId }).from(chats).where(eq(chats.chatId, chatId))
+    const [chat] = await this.db.select({ ownerId: chats.ownerId, closedAt: chats.closedAt }).from(chats).where(eq(chats.chatId, chatId))
     if (!chat) return null
     if (chat.ownerId === actor.id) return 'owner'
+    if (chat.closedAt) return null
     let best: ShareRole | null = null
     for (const g of await this.grantsFor(actor.id, chatId)) if (!best || RANK[g.role] > RANK[best]) best = g.role
     return best
@@ -85,9 +86,10 @@ export class AccessService {
     }
     const out: SharedChatListing[] = []
     for (const { chat, ownerName } of rows) {
-      const role: ShareRole | null = actor.role === 'admin' || chat.ownerId === actor.id ? 'owner' : (roles.get(chat.chatId) ?? null)
+      const owner = actor.role === 'admin' || chat.ownerId === actor.id
+      const role: ShareRole | null = owner ? 'owner' : chat.closedAt ? null : (roles.get(chat.chatId) ?? null)
       if (!role) continue
-      out.push({ chatId: chat.chatId, title: chat.title, seq: chat.seq, updatedAt: chat.updatedAt.toISOString(), ownerId: chat.ownerId, ownerName: ownerName ?? null, role })
+      out.push({ chatId: chat.chatId, title: chat.title, seq: chat.seq, updatedAt: chat.updatedAt.toISOString(), ownerId: chat.ownerId, ownerName: ownerName ?? null, role, closed: !!chat.closedAt })
     }
     return out
   }
@@ -101,14 +103,15 @@ export class AccessService {
       .leftJoin(users, eq(users.id, chats.ownerId))
       .where(eq(chats.chatId, chatId))
     if (!row) return null
-    return { chatId, title: row.chat.title, seq: row.chat.seq, updatedAt: row.chat.updatedAt.toISOString(), ownerId: row.chat.ownerId, ownerName: row.ownerName ?? null, role }
+    return { chatId, title: row.chat.title, seq: row.chat.seq, updatedAt: row.chat.updatedAt.toISOString(), ownerId: row.chat.ownerId, ownerName: row.ownerName ?? null, role, closed: !!row.chat.closedAt }
   }
 
   /** Ids of every user who can currently see the chat (owner, direct grants, group members). Admins are not included. */
   async usersWithAccess(chatId: string): Promise<Set<string>> {
     const out = new Set<string>()
-    const [chat] = await this.db.select({ ownerId: chats.ownerId }).from(chats).where(eq(chats.chatId, chatId))
+    const [chat] = await this.db.select({ ownerId: chats.ownerId, closedAt: chats.closedAt }).from(chats).where(eq(chats.chatId, chatId))
     if (chat?.ownerId) out.add(chat.ownerId)
+    if (chat?.closedAt) return out
     const rows = await this.db.select().from(chatAccess).where(eq(chatAccess.chatId, chatId))
     const groupIds = rows.filter((r) => r.principalType === 'group').map((r) => r.principalId)
     for (const r of rows) if (r.principalType === 'user') out.add(r.principalId)
@@ -187,6 +190,19 @@ export class AccessService {
   /** A person just got an account: hand back the grants that were waiting for their email, removing the pending rows. */
   async takePendingGrants(email: string): Promise<{ chatId: string; role: GrantRole; grantedBy: string | null }[]> {
     return this.db.delete(pendingGrants).where(eq(pendingGrants.email, normalizeEmail(email))).returning()
+  }
+
+  /** Owner stopped sharing: drop every grant, keep the log. */
+  async close(chatId: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.update(chats).set({ closedAt: new Date() }).where(eq(chats.chatId, chatId))
+      await tx.delete(chatAccess).where(eq(chatAccess.chatId, chatId))
+      await tx.delete(pendingGrants).where(eq(pendingGrants.chatId, chatId))
+    })
+  }
+
+  async reopen(chatId: string): Promise<void> {
+    await this.db.update(chats).set({ closedAt: null }).where(eq(chats.chatId, chatId))
   }
 
   /** Admin: take or hand over ownership (used for chats from before ownership existed). */

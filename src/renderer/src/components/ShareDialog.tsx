@@ -180,12 +180,14 @@ export function ShareDialog({ chatId, onClose }: { chatId: string; onClose(): vo
   const shareChat = useStore((s) => s.shareChat)
   const grantAccess = useStore((s) => s.grantAccess)
   const revokeAccess = useStore((s) => s.revokeAccess)
+  const unshareChat = useStore((s) => s.unshareChat)
   const setError = useStore((s) => s.setError)
   const settings = useStore((s) => s.settings)
   const me = useStore((s) => s.syncStatus?.user)
   const [access, setAccess] = useState<ChatAccess | null>(null)
   const [pending, setPending] = useState<Grant[]>(() => (chat?.sharedAt ? [] : (settings?.server.defaultShareWith ?? [])))
   const [busy, setBusy] = useState(false)
+  const [confirmStop, setConfirmStop] = useState(false)
   const shared = !!chat?.sharedAt
   useEscape(onClose)
 
@@ -293,9 +295,28 @@ export function ShareDialog({ chatId, onClose }: { chatId: string; onClose(): vo
           <p className="text-xs text-muted">Only the owner can change who has access.</p>
         )}
 
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-4 flex items-center justify-between gap-2">
+          <div>
+            {shared && canManage && (confirmStop ? (
+              <button
+                disabled={busy}
+                onClick={() => void run(async () => {
+                  await unshareChat(chatId)
+                  onClose()
+                })}
+                className="text-xs text-red-600 hover:underline"
+              >
+                Confirm: everyone else loses access
+              </button>
+            ) : (
+              <button onClick={() => setConfirmStop(true)} className="text-xs text-muted hover:text-red-600" title="Unpublish the chat; you keep your copy and can share it again later">
+                Stop sharing
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
           <button onClick={onClose} className="rounded-md px-3 py-1.5 text-sm text-muted hover:text-ink">
-            {canManage ? 'Cancel' : 'Close'}
+            {shared || !canManage ? 'Done' : 'Cancel'}
           </button>
           {canManage && (
             <button
@@ -316,6 +337,7 @@ export function ShareDialog({ chatId, onClose }: { chatId: string; onClose(): vo
               {shared ? `Add${pending.length ? ` ${pending.length}` : ''}` : pending.length ? `Share with ${pending.length}` : 'Share with nobody yet'}
             </button>
           )}
+          </div>
         </div>
       </div>
     </div>
