@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Download, LogIn, LogOut, RefreshCw, Users } from 'lucide-react'
 import { PrincipalPicker } from './ShareDialog'
+import { AdminPanel } from './AdminPanel'
 import type { SearchServerState } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
@@ -188,6 +189,8 @@ export function SettingsPage() {
           </Row>
           {sync?.error && <Note tone="error">{sync.error}</Note>}
         </section>
+
+        {sync?.user?.role === 'admin' && sync.connected && <AdminPanel />}
 
         <section className="max-w-[640px]">
           <h2 className="mb-1 text-base font-semibold">Search and indexing</h2>

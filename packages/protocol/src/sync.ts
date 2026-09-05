@@ -201,6 +201,18 @@ export interface MeResponse {
   session: SessionInfo
 }
 
+/** Admin view of a user. */
+export interface AdminUserInfo extends UserInfo {
+  disabled: boolean
+  createdAt: string
+  lastLoginAt: string | null
+}
+
+export interface InviteInfo {
+  id: string
+  url: string
+}
+
 export interface PostEventBody {
   clientId: string
   event: SyncEvent

@@ -204,6 +204,17 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
       cancelSignIn: () => sync.cancelSignIn(),
       signOut: () => sync.signOut()
     },
+    admin: {
+      users: () => sync.api().adminUsers(),
+      updateUser: (id, patch) => sync.api().adminUpdateUser(id, patch),
+      createInvite: (email) => sync.api().adminCreateInvite(email),
+      groups: () => sync.api().adminGroups(),
+      createGroup: (name) => sync.api().adminCreateGroup(name),
+      deleteGroup: (id) => sync.api().adminDeleteGroup(id),
+      groupMembers: (id) => sync.api().groupMembers(id),
+      addGroupMember: (groupId, userId) => sync.api().adminAddGroupMember(groupId, userId),
+      removeGroupMember: (groupId, userId) => sync.api().adminRemoveGroupMember(groupId, userId)
+    },
     search: {
       status: () => search.getStatus(),
       download: () => search.download(),

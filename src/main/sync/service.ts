@@ -291,8 +291,14 @@ export class SyncService {
   }
 
   directory(): Promise<DirectoryResponse> {
+    return this.api().directory()
+  }
+
+  /** The signed-in HTTP client, for callers that only need plain server calls. */
+  api(): SyncClient {
     if (!this.client) throw new Error('No sync server configured')
-    return this.client.directory()
+    if (!this.status.user) throw new Error('Sign in to the sync server first')
+    return this.client
   }
 
   access(chatId: string): Promise<ChatAccess> {

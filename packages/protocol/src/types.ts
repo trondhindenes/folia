@@ -1,4 +1,4 @@
-import type { ChatAccess, DirectoryResponse, Grant, Principal, UserInfo } from './sync'
+import type { AdminUserInfo, ChatAccess, DirectoryResponse, Grant, GroupInfo, InviteInfo, Principal, ServerRole, UserInfo } from './sync'
 // Domain model shared between main, preload and renderer.
 // This is also the contract the future server API will expose.
 
@@ -344,6 +344,18 @@ export interface Api {
     signIn(): Promise<UserInfo>
     cancelSignIn(): Promise<void>
     signOut(): Promise<void>
+  }
+  /** Server administration; every call fails unless the signed-in user is a server admin. */
+  admin: {
+    users(): Promise<AdminUserInfo[]>
+    updateUser(id: string, patch: { name?: string; role?: ServerRole; disabled?: boolean }): Promise<UserInfo>
+    createInvite(email: string): Promise<InviteInfo>
+    groups(): Promise<GroupInfo[]>
+    createGroup(name: string): Promise<GroupInfo>
+    deleteGroup(id: string): Promise<void>
+    groupMembers(id: string): Promise<UserInfo[]>
+    addGroupMember(groupId: string, userId: string): Promise<void>
+    removeGroupMember(groupId: string, userId: string): Promise<void>
   }
   search: {
     status(): Promise<SearchStatus>

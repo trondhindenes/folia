@@ -1,8 +1,12 @@
 import type {
+  AdminUserInfo,
   ChatAccess,
   ClaimLoginResponse,
   DirectoryResponse,
   Envelope,
+  GroupInfo,
+  InviteInfo,
+  ServerRole,
   LoginPollResponse,
   MeResponse,
   RelayEvent,
@@ -177,6 +181,44 @@ export class SyncClient {
 
   me(): Promise<MeResponse> {
     return this.request('/me')
+  }
+
+  // ---- admin --------------------------------------------------------------
+
+  adminUsers(): Promise<AdminUserInfo[]> {
+    return this.request('/admin/users')
+  }
+
+  adminUpdateUser(id: string, patch: { name?: string; role?: ServerRole; disabled?: boolean }): Promise<UserInfo> {
+    return this.request(`/admin/users/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
+  }
+
+  adminCreateInvite(email: string): Promise<InviteInfo> {
+    return this.request('/admin/invites', this.json({ email }))
+  }
+
+  adminGroups(): Promise<GroupInfo[]> {
+    return this.request('/admin/groups')
+  }
+
+  adminCreateGroup(name: string): Promise<GroupInfo> {
+    return this.request('/admin/groups', this.json({ name }))
+  }
+
+  async adminDeleteGroup(id: string): Promise<void> {
+    await this.request(`/admin/groups/${id}`, { method: 'DELETE' })
+  }
+
+  groupMembers(id: string): Promise<UserInfo[]> {
+    return this.request(`/groups/${id}/members`)
+  }
+
+  async adminAddGroupMember(groupId: string, userId: string): Promise<void> {
+    await this.request(`/admin/groups/${groupId}/members`, this.json({ userId }))
+  }
+
+  async adminRemoveGroupMember(groupId: string, userId: string): Promise<void> {
+    await this.request(`/admin/groups/${groupId}/members/${userId}`, { method: 'DELETE' })
   }
 
   // ---- chats --------------------------------------------------------------

@@ -116,8 +116,9 @@ your access is revoked the local copy stays but stops syncing.
 
 Sharing changes are events in the chat's log like everything else, so every participant sees who
 has access; the server materialises them into an access table it enforces on every read and write.
-Server admins see every chat. Groups are created and populated by admins (`admin groups …` below);
-the built-in `everyone` group contains every user. Chats shared before ownership existed are
+Server admins see every chat. Groups are created and populated by admins, either in the app (a
+"Server administration" section appears in Settings for admins: people, roles, invite links, groups)
+or with `admin groups …` below; the built-in `everyone` group contains every user. Chats shared before ownership existed are
 readable by everyone; an admin can claim them (`POST /chats/:id/owner`).
 
 ### Server accounts
