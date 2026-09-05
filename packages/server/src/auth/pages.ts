@@ -15,6 +15,8 @@ const CSS = `
   input { display: block; width: 100%; box-sizing: border-box; font: inherit; padding: 8px 10px; border: 1px solid #d6d3d1; border-radius: 6px; margin-top: 4px; background: #fff; color: inherit; }
   button { margin-top: 16px; font: inherit; font-weight: 600; padding: 9px 14px; border: 0; border-radius: 6px; background: #b45309; color: #fff; cursor: pointer; width: 100%; }
   .error { color: #b91c1c; font-size: 13px; margin: 0 0 8px; }
+  a.button { display: block; text-align: center; text-decoration: none; margin-top: 0; font-weight: 600; padding: 9px 14px; border-radius: 6px; background: #b45309; color: #fff; }
+  .or { text-align: center; font-size: 12px; opacity: .6; margin: 0 0 14px; }
   .hint, .alt { font-size: 13px; opacity: .75; margin: 8px 0 0; }
   .ok { text-align: center; }
   .ok .check { font-size: 40px; }

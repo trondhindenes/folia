@@ -15,7 +15,33 @@ export interface DevProviderConfig {
   enabled: boolean
 }
 
-export type ProviderConfig = PasswordProviderConfig | DevProviderConfig
+/** OpenID Connect, authorization code with PKCE. Microsoft 365 and Auth0 are presets that fill in the issuer. */
+export interface OidcProviderConfig {
+  kind: 'oidc'
+  enabled: boolean
+  label: string
+  preset: 'microsoft' | 'auth0' | null
+  issuer: string
+  clientId: string
+  clientSecret: string
+  scopes: string
+  /** Email domains whose users are created on first sign-in; others need an existing account or invite. */
+  allowedDomains: string[]
+  /** Allow an http issuer (local testing only). */
+  insecure: boolean
+}
+
+/** Trusted headers from an authenticating reverse proxy in front of the login start path only. */
+export interface ProxyProviderConfig {
+  kind: 'proxy'
+  enabled: boolean
+  label: string
+  emailHeader: string
+  nameHeader: string
+  allowedDomains: string[]
+}
+
+export type ProviderConfig = PasswordProviderConfig | DevProviderConfig | OidcProviderConfig | ProxyProviderConfig
 
 export interface ServerConfig {
   /** Where browsers reach this server; login links are built from it. */
@@ -52,17 +78,72 @@ function asRecord(v: unknown, what: string): Record<string, unknown> {
   return v as Record<string, unknown>
 }
 
-function parseProvider(id: string, raw: unknown): ProviderConfig {
+function domains(v: unknown, fallback: string[]): string[] {
+  if (v === undefined) return fallback
+  if (!Array.isArray(v)) throw new Error('config: allowedDomains must be a list')
+  return v.map((d) => String(d).trim().toLowerCase().replace(/^@/, '')).filter(Boolean)
+}
+
+function parseProvider(id: string, raw: unknown, defaultDomains: string[]): ProviderConfig {
   const r = asRecord(raw, `auth.providers.${id}`)
-  const kind = String(r.kind ?? id)
+  const where = `config: auth.providers.${id}`
+  const kind = String(r.kind ?? (id === 'microsoft' || id === 'auth0' ? 'oidc' : id))
   const enabled = r.enabled === undefined ? true : Boolean(r.enabled)
+  const need = (key: string): string => {
+    const v = r[key]
+    if (typeof v !== 'string' || !v.trim()) {
+      if (!enabled) return ''
+      throw new Error(`${where}: ${key} is required`)
+    }
+    return v.trim()
+  }
   switch (kind) {
     case 'password':
       return { kind, enabled, allowSelfSignup: Boolean(r.allowSelfSignup ?? false) }
     case 'dev':
       return { kind, enabled }
+    case 'oidc': {
+      const preset = (r.preset ?? (id === 'microsoft' || id === 'auth0' ? id : null)) as OidcProviderConfig['preset']
+      let issuer: string
+      let label: string
+      if (preset === 'microsoft') {
+        const tenant = need('tenant')
+        issuer = `https://login.microsoftonline.com/${tenant}/v2.0`
+        label = 'Microsoft 365'
+      } else if (preset === 'auth0') {
+        const domain = need('domain').replace(/^https?:\/\//, '').replace(/\/$/, '')
+        issuer = `https://${domain}/`
+        label = 'Auth0'
+      } else if (preset === null) {
+        issuer = need('issuer')
+        label = 'Single sign-on'
+      } else {
+        throw new Error(`${where}: preset must be microsoft or auth0`)
+      }
+      return {
+        kind,
+        enabled,
+        label: String(r.label ?? label),
+        preset,
+        issuer,
+        clientId: need('clientId'),
+        clientSecret: need('clientSecret'),
+        scopes: String(r.scopes ?? 'openid profile email'),
+        allowedDomains: domains(r.allowedDomains, defaultDomains),
+        insecure: Boolean(r.insecure ?? false)
+      }
+    }
+    case 'proxy':
+      return {
+        kind,
+        enabled,
+        label: String(r.label ?? 'Continue with your organisation account'),
+        emailHeader: String(r.emailHeader ?? 'x-forwarded-email').toLowerCase(),
+        nameHeader: String(r.nameHeader ?? 'x-forwarded-user').toLowerCase(),
+        allowedDomains: domains(r.allowedDomains, defaultDomains)
+      }
     default:
-      throw new Error(`config: auth.providers.${id}: unknown kind "${kind}" (expected password or dev)`)
+      throw new Error(`${where}: unknown kind "${kind}" (expected password, dev, oidc or proxy)`)
   }
 }
 
@@ -82,10 +163,11 @@ export function loadConfig(port: number): ServerConfig {
   const raw = asRecord(expandEnv(parse(readFileSync(file, 'utf8')) ?? {}), 'config')
   const auth = asRecord(raw.auth, 'auth')
   const providersRaw = asRecord(auth.providers, 'auth.providers')
+  const defaultDomains = domains(auth.allowedDomains, [])
   const providers: Record<string, ProviderConfig> = {}
   for (const [id, p] of Object.entries(providersRaw)) {
     if (!/^[a-z][a-z0-9_-]*$/i.test(id)) throw new Error(`config: provider id "${id}" must be alphanumeric`)
-    providers[id] = parseProvider(id, p)
+    providers[id] = parseProvider(id, p, defaultDomains)
   }
   if (!Object.values(providers).some((p) => p.enabled)) throw new Error('config: no auth provider is enabled')
   const publicUrl = String(raw.publicUrl ?? `http://localhost:${port}`).replace(/\/$/, '')

@@ -5,9 +5,45 @@ sessionDays: 30
 # allowInsecure: true         # only for http publicUrl on a trusted network
 
 auth:
+  # Email domains whose people get an account on first single sign-on. Others
+  # need an existing account (admin CLI or invite). Providers can override it.
+  allowedDomains: [example.com]
   providers:
     password:
       enabled: true
       allowSelfSignup: false  # false: accounts come from the admin CLI or invite links
     dev:
       enabled: false          # any name signs in, no secret; local development only
+
+    # Microsoft 365 / Entra ID. Register an app with redirect URI
+    # <publicUrl>/auth/callback/microsoft and use the tenant id (not "common").
+    microsoft:
+      enabled: false
+      tenant: 00000000-0000-0000-0000-000000000000
+      clientId: ...
+      clientSecret: ${MS_CLIENT_SECRET}
+
+    # Auth0. Allowed callback URL: <publicUrl>/auth/callback/auth0
+    auth0:
+      enabled: false
+      domain: your-tenant.eu.auth0.com
+      clientId: ...
+      clientSecret: ${AUTH0_CLIENT_SECRET}
+
+    # Any other OpenID Connect issuer (Keycloak, Okta, Google, Authentik, ...).
+    sso:
+      kind: oidc
+      enabled: false
+      label: Company SSO
+      issuer: https://id.example.com/realms/main
+      clientId: ...
+      clientSecret: ${SSO_CLIENT_SECRET}
+      scopes: openid profile email
+
+    # Authenticating reverse proxy (oauth2-proxy, Authelia, Pomerium, Cloudflare
+    # Access). Put ONLY <publicUrl>/auth/login/*/proxy/start behind the proxy;
+    # the API and WebSocket must stay reachable directly with the app's token.
+    proxy:
+      enabled: false
+      emailHeader: X-Forwarded-Email
+      nameHeader: X-Forwarded-User

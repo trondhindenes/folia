@@ -33,7 +33,7 @@ const store = new Store(db)
 const blobStore = new FileBlobStore(db, join(DATA_DIR, 'blobs'))
 const auth = new AuthService(db, config)
 const access = new AccessService(db)
-const providers = buildProviders(config.providers, auth)
+const providers = buildProviders(config.providers, auth, config.publicUrl)
 const authRoutes = new AuthRoutes(auth, providers, config, log)
 
 interface Socket {

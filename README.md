@@ -142,7 +142,22 @@ Passwords are hashed with scrypt. Session tokens are random, stored hashed on th
 after 30 days of inactivity, and can be revoked per device. The WebSocket sends the token as its
 first frame, so nothing sensitive travels in URLs and the server works behind any reverse proxy. A
 `dev` provider (any name, no secret) exists for local testing and is off unless enabled in config.
-OIDC providers (Microsoft 365, Auth0, generic) and trusted-header proxy login are planned.
+
+### Single sign-on
+
+Any OpenID Connect issuer works through the `oidc` provider kind (authorization code with PKCE; the
+client secret never leaves the server). `microsoft` and `auth0` are presets that only need the
+tenant id or Auth0 domain plus client id and secret; `config.example.yml` shows all three, and the
+redirect URI to register is `<publicUrl>/auth/callback/<provider id>`. People whose email domain is in
+`allowedDomains` get an account on first sign-in; everyone else needs an existing account or invite.
+Several providers can be enabled at once and the login page offers all of them; one person can sign
+in through any of them and stays one account, matched by email.
+
+If you already run an authenticating reverse proxy (oauth2-proxy, Authelia, Pomerium, Cloudflare
+Access), enable the `proxy` provider and put only `<publicUrl>/auth/login/*/proxy/start` behind it.
+The server reads the proxy's identity headers there and issues its own session token; the API and
+the WebSocket stay reachable directly with that token, so the proxy never has to pass WebSocket
+traffic or app requests.
 
 How it works: every shared chat is an append-only event log on the server with per-chat sequence
 numbers (`packages/protocol/src/sync.ts`). Turns are independent units (prompt + reply) ordered by

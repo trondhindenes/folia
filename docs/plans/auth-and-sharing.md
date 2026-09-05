@@ -1,6 +1,6 @@
 # Users, groups, auth and sharing
 
-Status: phases 1 and 2 implemented (September 2026); phases 3 and 4 pending. `server-database.md`
+Status: phases 1 to 3 implemented (September 2026); phase 4 pending. `server-database.md`
 landed first so every table below is written once against Drizzle and Postgres.
 
 Today the server (`packages/server`) is an unauthenticated append-only event log with
@@ -254,6 +254,8 @@ users and groups; PGlite for zero-install dev.
 - [x] Default share with: one click shares with the configured principals; toast and
       sharing panel agree with `/chats/:id/access`
 - [x] Existing pre-auth chats remain visible to everyone after upgrade; admin can claim
-- [ ] OIDC login works against Microsoft Entra and Auth0 test tenants; proxy login
-      works behind oauth2-proxy with the API not behind the proxy
+- [x] OIDC login verified against a local mock issuer (PKCE, state, replay and
+      tampering refused, domain allow-list, identity linking); proxy login verified with
+      forwarded headers and refused without them
+- [ ] OIDC login against real Microsoft Entra and Auth0 tenants (needs tenant credentials)
 - [ ] `pnpm typecheck` clean

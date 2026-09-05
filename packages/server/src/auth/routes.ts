@@ -123,6 +123,18 @@ export class AuthRoutes {
       return json(res, 201, out), true
     }
 
+    // GET /auth/callback/:provider: the OIDC return leg (state identifies the attempt).
+    if (parts.length === 3 && parts[1] === 'callback' && method === 'GET') {
+      const provider = this.provider(parts[2])
+      if (!provider.callback) throw new HttpError(404, 'Not found')
+      const oidcError = url.searchParams.get('error')
+      if (oidcError) throw new AuthError(`${provider.label}: ${url.searchParams.get('error_description') ?? oidcError}`, 401)
+      const { attempt, user } = await provider.callback(req, url)
+      await this.auth.completeLogin(attempt, user, provider.id)
+      this.log(`browser sign-in via ${provider.id}: ${user.email}`)
+      return html(res, 200, donePage(user.displayName)), true
+    }
+
     if (parts[1] === 'logout' && method === 'POST') {
       const p = this.require(principal)
       await this.auth.revokeSession(p.user.id, p.session.id)
@@ -155,9 +167,29 @@ export class AuthRoutes {
       return json(res, 200, { token, user: toUserInfo(user) }), true
     }
 
+    // GET /auth/login/:id/:provider/start: redirect providers (oidc, proxy).
+    if (parts.length === 5 && parts[4] === 'start' && method === 'GET') {
+      const provider = this.provider(parts[3])
+      if (!provider.start) throw new HttpError(404, 'Not found')
+      if (!attempt) return html(res, 404, messagePage('Sign-in expired', 'Start again from the app.')), true
+      if (attempt.status !== 'pending') return html(res, 200, donePage('this device')), true
+      try {
+        const user = await provider.start(attempt, req, res)
+        if (!user) return true // redirected away
+        await this.auth.completeLogin(attempt, user, provider.id)
+        this.log(`browser sign-in via ${provider.id}: ${user.email}`)
+        return html(res, 200, donePage(user.displayName)), true
+      } catch (err) {
+        if (!(err instanceof AuthError)) throw err
+        this.log(`sign-in refused via ${provider.id} from ${clientIp(req)}: ${err.message}`)
+        return html(res, err.status, loginPage(attempt.clientName, this.providers.map((p) => p.form(loginId, {}, p === provider ? err.message : null)))), true
+      }
+    }
+
     // POST /auth/login/:id/:provider: a form on the login page.
     if (parts.length === 4 && method === 'POST') {
       const provider = this.provider(parts[3])
+      if (!provider.submit) throw new HttpError(405, 'This sign-in method does not take a form')
       if (!attempt) return html(res, 404, messagePage('Sign-in expired', 'Start again from the app.')), true
       if (attempt.status !== 'pending') return html(res, 200, donePage('this device')), true
       const ip = clientIp(req)

@@ -209,6 +209,18 @@ export class AuthService {
     return attempt
   }
 
+  /** OIDC: remember the state and PKCE verifier for the callback. */
+  async setLoginOidc(loginId: string, state: string, verifier: string, provider: string): Promise<void> {
+    await this.db.update(loginAttempts).set({ oidcState: state, oidcVerifier: verifier, provider }).where(eq(loginAttempts.id, loginId))
+  }
+
+  async getLoginByState(state: string): Promise<LoginAttempt | null> {
+    if (!state) return null
+    const [a] = await this.db.select().from(loginAttempts).where(eq(loginAttempts.oidcState, state))
+    if (!a || a.expiresAt.getTime() < Date.now()) return null
+    return a
+  }
+
   async getLogin(loginId: string): Promise<LoginAttempt | null> {
     const [a] = await this.db.select().from(loginAttempts).where(eq(loginAttempts.id, loginId))
     if (!a || a.expiresAt.getTime() < Date.now()) return null

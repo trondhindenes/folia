@@ -16,6 +16,7 @@
   "dependencies": {
     "@ai-chat-tool/protocol": "workspace:*",
     "drizzle-orm": "^0.45.2",
+    "openid-client": "^6.8.7",
     "postgres": "^3.4.9",
     "ws": "^8.18.0",
     "yaml": "^2.9.0"
