@@ -2,10 +2,13 @@
 // the login page and handle its POST. Redirect providers (oidc, proxy) render a
 // button that starts at /auth/login/:id/:provider/start; OIDC then returns through
 // /auth/callback/:provider.
+import { randomBytes } from 'node:crypto'
 import * as oidc from 'openid-client'
-import type { OidcProviderConfig, ProviderConfig, ProxyProviderConfig } from '../config.ts'
+import nodemailer, { type Transporter } from 'nodemailer'
+import type { EmailProviderConfig, OidcProviderConfig, ProviderConfig, ProxyProviderConfig } from '../config.ts'
 import type { Req, Res } from '../http.ts'
-import { AuthError, type AuthService, normalizeEmail, type LoginAttempt, type User } from './service.ts'
+import { AuthError, type AuthService, normalizeEmail, sha256, type LoginAttempt, type User } from './service.ts'
+import { RateLimiter } from './ratelimit.ts'
 import { MIN_PASSWORD_LENGTH } from './password.ts'
 import { escapeHtml as h } from './pages.ts'
 
@@ -15,8 +18,10 @@ export interface IdentityProvider {
   label: string
   /** HTML fragment for the login page; `values` are the previously posted fields on error. */
   form(loginId: string, values: Record<string, string>, error: string | null): string
-  /** Form providers: handle the POST, return the signed-in user or throw AuthError. */
-  submit?(attempt: LoginAttempt, fields: Record<string, string>): Promise<User>
+  /** Form providers: handle the POST. Return the signed-in user, or a message to show while something else finishes (an emailed link). */
+  submit?(attempt: LoginAttempt, fields: Record<string, string>): Promise<User | { message: string }>
+  /** Magic-link providers: the emailed link was opened. */
+  magic?(token: string): Promise<{ attempt: LoginAttempt; user: User }>
   /** Redirect providers: either redirect the browser away or return the user straight away. */
   start?(attempt: LoginAttempt, req: Req, res: Res): Promise<User | null>
   /** OIDC: handle the return leg. */
@@ -230,7 +235,75 @@ class ProxyProvider implements IdentityProvider {
   }
 }
 
-export function buildProviders(configs: Record<string, ProviderConfig>, auth: AuthService, publicUrl: string): IdentityProvider[] {
+/** Passwordless: emails a one-time link bound to the login attempt. */
+class EmailProvider implements IdentityProvider {
+  readonly kind = 'email' as const
+  readonly label: string
+  private readonly transport: Transporter
+  /** Links per address: 3 per 15 minutes. */
+  private readonly perAddress = new RateLimiter(3, 15 * 60 * 1000)
+
+  constructor(
+    readonly id: string,
+    private readonly auth: AuthService,
+    private readonly cfg: EmailProviderConfig,
+    private readonly publicUrl: string,
+    private readonly log: (msg: string) => void
+  ) {
+    this.label = cfg.label
+    this.transport =
+      cfg.transport === 'log' || !cfg.smtp
+        ? nodemailer.createTransport({ jsonTransport: true })
+        : nodemailer.createTransport({ host: cfg.smtp.host, port: cfg.smtp.port, secure: cfg.smtp.secure, auth: cfg.smtp.user ? { user: cfg.smtp.user, pass: cfg.smtp.pass } : undefined })
+  }
+
+  form(loginId: string, v: Record<string, string>, error: string | null): string {
+    return `
+      <form method="post" action="/auth/login/${loginId}/${this.id}" class="card">
+        <h2>${h(this.label)}</h2>
+        <p class="hint">No password. We email you a link that signs this device in.</p>
+        ${error ? `<p class="error">${h(error)}</p>` : ''}
+        <label>Email <input name="email" type="email" required value="${h(v.email ?? '')}"></label>
+        <button type="submit">Send link</button>
+      </form>`
+  }
+
+  async submit(attempt: LoginAttempt, f: Record<string, string>): Promise<{ message: string }> {
+    const email = normalizeEmail(f.email ?? '')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError('Enter a valid email address')
+    if (this.perAddress.hit(email)) throw new AuthError('A link was sent recently; check your inbox or try again in a few minutes', 429)
+    // Only people who may sign in get mail; others get the same message, so addresses cannot be probed.
+    const known = await this.auth.findUserByEmail(email)
+    const allowed = !!known || allowedDomain(email, this.cfg.allowedDomains)
+    if (allowed && !known?.disabled) {
+      const token = randomBytes(32).toString('base64url')
+      await this.auth.setLoginMagic(attempt.id, sha256(token), email, this.id)
+      const link = `${this.publicUrl}/auth/magic/${this.id}/${token}`
+      const info = await this.transport.sendMail({
+        from: this.cfg.from,
+        to: email,
+        subject: 'Your sign-in link',
+        text: `Open this link to sign in ${attempt.clientName}:\n\n${link}\n\nIt works once and expires in 10 minutes. If you did not ask for it, ignore this email.`
+      })
+      if (this.cfg.transport === 'log') this.log(`magic link for ${email}: ${link}`)
+      else this.log(`magic link sent to ${email} (${String(info.messageId ?? '')})`)
+    } else {
+      this.log(`magic link not sent to ${email}: ${known?.disabled ? 'account disabled' : 'domain not allowed and no account'}`)
+    }
+    return { message: `If ${email} can sign in here, a link is on its way. Open it on any device; this one signs in.` }
+  }
+
+  async magic(token: string): Promise<{ attempt: LoginAttempt; user: User }> {
+    const attempt = await this.auth.getLoginByMagicToken(token)
+    if (!attempt || !attempt.magicEmail) throw new AuthError('This link is invalid or has expired; start again from the app', 404)
+    if (attempt.status !== 'pending') throw new AuthError('This link was already used', 409)
+    const email = attempt.magicEmail
+    const user = await this.auth.resolveIdentity(this.id, email, { email, name: email.split('@')[0] }, allowedDomain(email, this.cfg.allowedDomains))
+    return { attempt, user }
+  }
+}
+
+export function buildProviders(configs: Record<string, ProviderConfig>, auth: AuthService, publicUrl: string, log: (msg: string) => void = () => {}): IdentityProvider[] {
   const out: IdentityProvider[] = []
   for (const [id, c] of Object.entries(configs)) {
     if (!c.enabled) continue
@@ -238,6 +311,7 @@ export function buildProviders(configs: Record<string, ProviderConfig>, auth: Au
     else if (c.kind === 'dev') out.push(new DevProvider(id, auth))
     else if (c.kind === 'oidc') out.push(new OidcProvider(id, auth, c, publicUrl))
     else if (c.kind === 'proxy') out.push(new ProxyProvider(id, auth, c))
+    else if (c.kind === 'email') out.push(new EmailProvider(id, auth, c, publicUrl, log))
   }
   return out
 }

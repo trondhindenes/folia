@@ -40,6 +40,19 @@ auth:
       clientSecret: ${SSO_CLIENT_SECRET}
       scopes: openid profile email
 
+    # Passwordless: a one-time sign-in link by email. `transport: log` prints the
+    # link to the server log instead of sending it (development).
+    email:
+      enabled: false
+      from: AI Chat Tool <no-reply@example.com>
+      transport: smtp
+      smtp:
+        host: smtp.example.com
+        port: 587
+        secure: false
+        user: ${SMTP_USER}
+        pass: ${SMTP_PASS}
+
     # Authenticating reverse proxy (oauth2-proxy, Authelia, Pomerium, Cloudflare
     # Access). Put ONLY <publicUrl>/auth/login/*/proxy/start behind the proxy;
     # the API and WebSocket must stay reachable directly with the app's token.

@@ -219,6 +219,18 @@ export class AuthService {
     await this.db.update(loginAttempts).set({ oidcState: state, oidcVerifier: verifier, provider }).where(eq(loginAttempts.id, loginId))
   }
 
+  /** Magic link: remember the hashed token and the address it went to. */
+  async setLoginMagic(loginId: string, tokenHash: string, email: string, provider: string): Promise<void> {
+    await this.db.update(loginAttempts).set({ magicTokenHash: tokenHash, magicEmail: email, provider }).where(eq(loginAttempts.id, loginId))
+  }
+
+  async getLoginByMagicToken(token: string): Promise<LoginAttempt | null> {
+    if (!token) return null
+    const [a] = await this.db.select().from(loginAttempts).where(eq(loginAttempts.magicTokenHash, sha256(token)))
+    if (!a || a.expiresAt.getTime() < Date.now()) return null
+    return a
+  }
+
   async getLoginByState(state: string): Promise<LoginAttempt | null> {
     if (!state) return null
     const [a] = await this.db.select().from(loginAttempts).where(eq(loginAttempts.oidcState, state))

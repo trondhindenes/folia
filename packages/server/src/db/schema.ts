@@ -102,6 +102,9 @@ export const loginAttempts = pgTable('login_attempts', {
   pendingToken: text('pending_token'),
   oidcState: text('oidc_state'),
   oidcVerifier: text('oidc_verifier'),
+  /** Magic-link sign-in: hashed token from the emailed link and the address it was sent to. */
+  magicTokenHash: text('magic_token_hash'),
+  magicEmail: text('magic_email'),
   createdAt: ts('created_at').notNull().defaultNow(),
   expiresAt: ts('expires_at').notNull()
 })

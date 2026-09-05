@@ -147,6 +147,13 @@ after 30 days of inactivity, and can be revoked per device. The WebSocket sends 
 first frame, so nothing sensitive travels in URLs and the server works behind any reverse proxy. A
 `dev` provider (any name, no secret) exists for local testing and is off unless enabled in config.
 
+### Passwordless sign-in
+
+The `email` provider sends a one-time sign-in link (nodemailer over SMTP; `transport: log` prints
+the link to the server log for development). People in `allowedDomains` get an account on first
+use; the page shows the same "check your inbox" message whether or not an address is known, and each
+address gets at most three links per quarter hour.
+
 ### Single sign-on
 
 Any OpenID Connect issuer works through the `oidc` provider kind (authorization code with PKCE; the

@@ -41,7 +41,18 @@ export interface ProxyProviderConfig {
   allowedDomains: string[]
 }
 
-export type ProviderConfig = PasswordProviderConfig | DevProviderConfig | OidcProviderConfig | ProxyProviderConfig
+/** Passwordless sign-in: a one-time link is emailed. `transport: log` prints the link to the server log instead (development). */
+export interface EmailProviderConfig {
+  kind: 'email'
+  enabled: boolean
+  label: string
+  from: string
+  transport: 'smtp' | 'log'
+  smtp: { host: string; port: number; secure: boolean; user: string; pass: string } | null
+  allowedDomains: string[]
+}
+
+export type ProviderConfig = PasswordProviderConfig | DevProviderConfig | OidcProviderConfig | ProxyProviderConfig | EmailProviderConfig
 
 export interface ServerConfig {
   /** Where browsers reach this server; login links are built from it. */
@@ -133,6 +144,31 @@ function parseProvider(id: string, raw: unknown, defaultDomains: string[]): Prov
         insecure: Boolean(r.insecure ?? false)
       }
     }
+    case 'email': {
+      const transport = String(r.transport ?? 'smtp')
+      if (transport !== 'smtp' && transport !== 'log') throw new Error(`${where}: transport must be smtp or log`)
+      const smtpRaw = asRecord(r.smtp, `auth.providers.${id}.smtp`)
+      const smtp =
+        transport === 'smtp'
+          ? {
+              host: String(smtpRaw.host ?? ''),
+              port: Number(smtpRaw.port ?? 587),
+              secure: Boolean(smtpRaw.secure ?? false),
+              user: String(smtpRaw.user ?? ''),
+              pass: String(smtpRaw.pass ?? '')
+            }
+          : null
+      if (enabled && smtp && !smtp.host) throw new Error(`${where}: smtp.host is required (or use transport: log)`)
+      return {
+        kind,
+        enabled,
+        label: String(r.label ?? 'Email me a sign-in link'),
+        from: String(r.from ?? 'AI Chat Tool <no-reply@localhost>'),
+        transport,
+        smtp,
+        allowedDomains: domains(r.allowedDomains, defaultDomains)
+      }
+    }
     case 'proxy':
       return {
         kind,
@@ -143,7 +179,7 @@ function parseProvider(id: string, raw: unknown, defaultDomains: string[]): Prov
         allowedDomains: domains(r.allowedDomains, defaultDomains)
       }
     default:
-      throw new Error(`${where}: unknown kind "${kind}" (expected password, dev, oidc or proxy)`)
+      throw new Error(`${where}: unknown kind "${kind}" (expected password, dev, oidc, proxy or email)`)
   }
 }
 

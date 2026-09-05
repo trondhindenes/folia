@@ -123,6 +123,17 @@ export class AuthRoutes {
       return json(res, 201, out), true
     }
 
+    // GET /auth/magic/:provider/:token: an emailed sign-in link was opened.
+    if (parts.length === 4 && parts[1] === 'magic' && method === 'GET') {
+      const provider = this.provider(parts[2])
+      if (!provider.magic) throw new HttpError(404, 'Not found')
+      if (this.claimLimiter.hit('magic:' + clientIp(req))) throw new HttpError(429, 'Too many attempts')
+      const { attempt, user } = await provider.magic(parts[3])
+      await this.auth.completeLogin(attempt, user, provider.id)
+      this.log(`browser sign-in via ${provider.id}: ${user.email}`)
+      return html(res, 200, donePage(user.displayName)), true
+    }
+
     // GET /auth/callback/:provider: the OIDC return leg (state identifies the attempt).
     if (parts.length === 3 && parts[1] === 'callback' && method === 'GET') {
       const provider = this.provider(parts[2])
@@ -196,7 +207,9 @@ export class AuthRoutes {
       if (this.formLimiter.hit(ip)) return html(res, 429, messagePage('Slow down', 'Too many attempts, try again in a few minutes.')), true
       const fields = await readForm(req)
       try {
-        const user = await provider.submit(attempt, fields)
+        const result = await provider.submit(attempt, fields)
+        if ('message' in result) return html(res, 200, messagePage('Check your inbox', result.message)), true
+        const user = result
         await this.auth.completeLogin(attempt, user, provider.id)
         this.formLimiter.clear(ip)
         return html(res, 200, donePage(user.displayName)), true

@@ -1,6 +1,6 @@
 # Users, groups, auth and sharing
 
-Status: phases 1 to 3 implemented (September 2026); phase 4 pending. `server-database.md`
+Status: phases 1 to 4 implemented (September 2026), except the optional PGlite spike. `server-database.md`
 landed first so every table below is written once against Drizzle and Postgres.
 
 Today the server (`packages/server`) is an unauthenticated append-only event log with
@@ -235,11 +235,12 @@ These plug into the phase 1 interface and can be built in parallel with phase 2.
 
 ### Phase 4: later, optional
 
-Magic-link email login when SMTP is configured; PGlite for zero-install dev.
+Remaining: PGlite for zero-install dev.
 Done: admin panel in the app's Settings (people, roles, invites, groups) for server admins;
 per-topic default share lists (topic dialog, overrides the Settings default); invite-by-email
 grants (`email` principals kept in `pending_grants`, converted by server-authored share events
-when the account appears).
+when the account appears); magic-link sign-in (`email` provider, SMTP or log transport, one-shot
+tokens on the login attempt).
 
 ## Verification
 
