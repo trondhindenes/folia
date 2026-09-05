@@ -103,7 +103,8 @@ export type WsServerMessage =
 
 // ---- sharing -------------------------------------------------------------
 
-export type PrincipalType = 'user' | 'group'
+/** `email` is a person without an account yet: `id` is the address, and the grant becomes a user grant when they first sign in. */
+export type PrincipalType = 'user' | 'group' | 'email'
 
 export interface Principal {
   type: PrincipalType

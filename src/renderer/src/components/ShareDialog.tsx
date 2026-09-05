@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Search, Trash2, User, Users, X } from 'lucide-react'
+import { Mail, Search, Trash2, User, Users, X } from 'lucide-react'
 import type { ChatAccess, DirectoryResponse, Grant, GrantRole, Principal } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
 
 const samePrincipal = (a: Principal, b: Principal) => a.type === b.type && a.id === b.id
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+function PrincipalIcon({ type, size = 11 }: { type: Principal['type']; size?: number }) {
+  const cls = 'text-muted'
+  return type === 'group' ? <Users size={size} className={cls} /> : type === 'email' ? <Mail size={size} className={cls} /> : <User size={size} className={cls} />
+}
 
 function useEscape(onClose: () => void): void {
   useEffect(() => {
@@ -21,8 +27,8 @@ function useEscape(onClose: () => void): void {
 
 function Chip({ grant, onRole, onRemove }: { grant: Grant; onRole?(role: GrantRole): void; onRemove?(): void }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper py-0.5 pl-2 pr-1 text-xs">
-      {grant.principal.type === 'group' ? <Users size={11} className="text-muted" /> : <User size={11} className="text-muted" />}
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper py-0.5 pl-2 pr-1 text-xs" title={grant.principal.type === 'email' ? 'No account yet; access starts when they sign in' : undefined}>
+      <PrincipalIcon type={grant.principal.type} />
       {grant.label}
       {onRole ? (
         <select value={grant.role} onChange={(e) => onRole(e.target.value as GrantRole)} className="rounded bg-transparent text-[11px] text-muted outline-none">
@@ -63,10 +69,15 @@ function Picker({
       ...directory.groups.map((g) => ({ principal: { type: 'group' as const, id: g.id }, label: g.name, hint: `group · ${g.memberCount} member${g.memberCount === 1 ? '' : 's'}` })),
       ...directory.users.map((u) => ({ principal: { type: 'user' as const, id: u.id }, label: u.name, hint: u.email }))
     ]
-    return all
+    const matches = all
       .filter((o) => !taken.some((p) => samePrincipal(p, o.principal)))
       .filter((o) => !text || o.label.toLowerCase().includes(text) || o.hint.toLowerCase().includes(text))
       .slice(0, 8)
+    // An address nobody has yet: the grant waits until that person signs in.
+    if (EMAIL.test(text) && !directory.users.some((u) => u.email.toLowerCase() === text) && !taken.some((p) => p.type === 'email' && p.id === text)) {
+      matches.push({ principal: { type: 'email', id: text }, label: text, hint: 'no account yet · invite by email' })
+    }
+    return matches
   }, [directory, selected, exclude, q])
 
   return (
@@ -89,7 +100,7 @@ function Picker({
           autoFocus
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder={directory ? 'Search people and groups' : 'Loading directory…'}
+          placeholder={directory ? 'Search people and groups, or type an email' : 'Loading directory…'}
           className="w-full bg-transparent text-sm outline-none"
         />
       </div>
@@ -103,7 +114,7 @@ function Picker({
             }}
             className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-sm hover:bg-black/[0.04]"
           >
-            {o.principal.type === 'group' ? <Users size={13} className="text-muted" /> : <User size={13} className="text-muted" />}
+            <PrincipalIcon type={o.principal.type} size={13} />
             <span className="flex-1 truncate">{o.label}</span>
             <span className="truncate text-xs text-muted">{o.hint}</span>
           </button>
@@ -235,9 +246,14 @@ export function ShareDialog({ chatId, onClose }: { chatId: string; onClose(): vo
             {grants.length === 0 && <div className="text-xs text-muted">Nobody else has access yet.</div>}
             <div className="flex flex-wrap gap-1">
               {grants.map((g) => (
-                <span key={g.principal.type + g.principal.id} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper py-0.5 pl-2 pr-1 text-xs">
-                  {g.principal.type === 'group' ? <Users size={11} className="text-muted" /> : <User size={11} className="text-muted" />}
+                <span
+                  key={g.principal.type + g.principal.id}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper py-0.5 pl-2 pr-1 text-xs"
+                  title={g.principal.type === 'email' ? 'No account yet; access starts when they sign in' : undefined}
+                >
+                  <PrincipalIcon type={g.principal.type} />
                   {g.label}
+                  {g.principal.type === 'email' && <span className="text-[10px] uppercase text-muted">pending</span>}
                   {canManage ? (
                     <select
                       value={g.role}

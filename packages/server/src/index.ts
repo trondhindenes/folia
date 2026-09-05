@@ -166,14 +166,25 @@ async function handleApi(req: Req, res: Res, url: URL, parts: string[], method: 
       // The author is whoever holds the session, never what the client claims.
       if (ev.type === 'turn.prompt' || ev.type === 'artifact.write' || ev.type === 'artifact.delete') ev.author = by
       if (ev.type === 'share.grant' || ev.type === 'share.revoke') {
-        if (!ev.principal || (ev.principal.type !== 'user' && ev.principal.type !== 'group') || !UUID.test(ev.principal.id ?? '')) {
-          return json(res, 400, { error: 'principal {type, id} required' })
-        }
+        const p = ev.principal
+        const okId = p?.type === 'email' ? typeof p.id === 'string' && p.id.length < 320 : UUID.test(p?.id ?? '')
+        if (!p || !['user', 'group', 'email'].includes(p.type) || !okId) return json(res, 400, { error: 'principal {type, id} required' })
         if (ev.type === 'share.grant' && ev.role !== 'member' && ev.role !== 'viewer') return json(res, 400, { error: 'role must be member or viewer' })
         const label = await access.resolvePrincipal(ev.principal)
-        if (!label) return json(res, 404, { error: 'No such user or group' })
+        if (!label) return json(res, 404, { error: ev.principal.type === 'email' ? 'That is not a valid email address' : 'No such user or group' })
         if (ev.principal.type === 'user' && ev.principal.id === existing?.ownerId) return json(res, 409, { error: 'The owner always has access' })
-        ev.label = label
+        if (ev.principal.type === 'email') {
+          // Someone who already has an account is granted directly.
+          const known = await auth.findUserByEmail(label)
+          if (known) {
+            if (known.id === existing?.ownerId) return json(res, 409, { error: 'The owner always has access' })
+            ev.principal = { type: 'user', id: known.id }
+            ev.label = known.displayName
+          } else {
+            ev.principal = { type: 'email', id: label }
+            ev.label = label
+          }
+        } else ev.label = label
       }
       try {
         const envelope = await store.append(chatId, body.clientId, user.id, ev)
@@ -328,6 +339,22 @@ wss.on('connection', (ws, req) => {
     if (s) log(`disconnected ${s.user.name} (${sockets.size} online)`)
   })
 })
+
+// Grants that were waiting for an email address become real grants once that person exists.
+// The server appends the events itself so every client's copy follows the log.
+auth.onUserCreated = async (user) => {
+  const waiting = await access.takePendingGrants(user.email)
+  for (const w of waiting) {
+    const envelopes = [
+      await store.append(w.chatId, 'server', null, { type: 'share.revoke', principal: { type: 'email', id: user.email }, label: user.email }),
+      await store.append(w.chatId, 'server', null, { type: 'share.grant', principal: { type: 'user', id: user.id }, role: w.role, label: user.displayName })
+    ]
+    await access.applyGrant(w.chatId, { type: 'user', id: user.id }, w.role, w.grantedBy)
+    for (const envelope of envelopes) broadcast(w.chatId, { type: 'event', envelope })
+    await announce(w.chatId)
+    log(`share ${await chatLabel(w.chatId)}: pending grant for ${user.email} became ${w.role} for ${user.displayName}`)
+  }
+}
 
 try {
   await runMigrations(db)

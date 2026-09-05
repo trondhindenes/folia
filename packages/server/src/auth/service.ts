@@ -38,6 +38,9 @@ export class AuthError extends Error {
 }
 
 export class AuthService {
+  /** Runs after a user is created through any path (sign-up, invite, SSO, admin). */
+  onUserCreated: ((user: User) => Promise<void>) | null = null
+
   constructor(
     private readonly db: Db,
     private readonly config: ServerConfig
@@ -73,7 +76,7 @@ export class AuthService {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError('Invalid email address')
     const name = input.name.trim() || email.split('@')[0]
     const passwordHash = input.password ? await hashPassword(input.password) : null
-    return this.db.transaction(async (tx) => {
+    const user = await this.db.transaction(async (tx) => {
       await tx.execute(sql`LOCK TABLE ${users} IN SHARE ROW EXCLUSIVE MODE`)
       const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(users)
       const role: ServerRole = input.role ?? (n === 0 || this.config.admins.includes(email) ? 'admin' : 'user')
@@ -85,6 +88,8 @@ export class AuthService {
       if (everyone) await tx.insert(groupMembers).values({ groupId: everyone.id, userId: u.id }).onConflictDoNothing()
       return u
     })
+    if (this.onUserCreated) await this.onUserCreated(user).catch((err) => console.error('[auth] onUserCreated failed', err))
+    return user
   }
 
   async updateUser(id: string, patch: { name?: string; role?: ServerRole; disabled?: boolean }): Promise<User> {

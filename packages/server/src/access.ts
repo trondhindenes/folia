@@ -4,8 +4,8 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type { ChatAccess, Grant, GrantRole, Principal, ShareRole, SharedChatListing } from '@ai-chat-tool/protocol'
 import type { Db } from './db/index.ts'
-import { chatAccess, chats, groupMembers, groups, users } from './db/schema.ts'
-import { EVERYONE_GROUP } from './auth/service.ts'
+import { chatAccess, chats, groupMembers, groups, pendingGrants, users } from './db/schema.ts'
+import { EVERYONE_GROUP, normalizeEmail } from './auth/service.ts'
 
 export interface Actor {
   id: string
@@ -127,11 +127,15 @@ export class AccessService {
       .leftJoin(groups, and(eq(chatAccess.principalType, 'group'), eq(groups.id, chatAccess.principalId)))
       .where(eq(chatAccess.chatId, chatId))
       .orderBy(chatAccess.grantedAt)
-    return rows.map(({ row, userName, groupName }) => ({
-      principal: { type: row.principalType, id: row.principalId },
-      role: row.role,
-      label: userName ?? groupName ?? '(removed)'
-    }))
+    const pending = await this.db.select().from(pendingGrants).where(eq(pendingGrants.chatId, chatId)).orderBy(pendingGrants.grantedAt)
+    return [
+      ...rows.map(({ row, userName, groupName }) => ({
+        principal: { type: row.principalType, id: row.principalId },
+        role: row.role,
+        label: userName ?? groupName ?? '(removed)'
+      })),
+      ...pending.map((p) => ({ principal: { type: 'email' as const, id: p.email }, role: p.role, label: p.email }))
+    ]
   }
 
   async access(chatId: string, actor: Actor): Promise<ChatAccess | null> {
@@ -144,8 +148,9 @@ export class AccessService {
     return { chatId, ownerId: row.ownerId, ownerName: row.ownerName ?? null, role: await this.roleFor(chatId, actor), grants: await this.grants(chatId) }
   }
 
-  /** Display name for a principal, or null when it does not exist. */
+  /** Display name for a principal, or null when it does not exist. Email principals resolve to themselves. */
   async resolvePrincipal(p: Principal): Promise<string | null> {
+    if (p.type === 'email') return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.id) ? normalizeEmail(p.id) : null
     if (p.type === 'user') {
       const [u] = await this.db.select({ name: users.displayName }).from(users).where(and(eq(users.id, p.id), eq(users.disabled, false)))
       return u?.name ?? null
@@ -155,6 +160,14 @@ export class AccessService {
   }
 
   async applyGrant(chatId: string, p: Principal, role: GrantRole, grantedBy: string | null): Promise<void> {
+    if (p.type === 'email') {
+      const email = normalizeEmail(p.id)
+      await this.db
+        .insert(pendingGrants)
+        .values({ chatId, email, role, grantedBy })
+        .onConflictDoUpdate({ target: [pendingGrants.chatId, pendingGrants.email], set: { role, grantedBy, grantedAt: new Date() } })
+      return
+    }
     await this.db
       .insert(chatAccess)
       .values({ chatId, principalType: p.type, principalId: p.id, role, grantedBy })
@@ -162,9 +175,18 @@ export class AccessService {
   }
 
   async applyRevoke(chatId: string, p: Principal): Promise<void> {
+    if (p.type === 'email') {
+      await this.db.delete(pendingGrants).where(and(eq(pendingGrants.chatId, chatId), eq(pendingGrants.email, normalizeEmail(p.id))))
+      return
+    }
     await this.db
       .delete(chatAccess)
       .where(and(eq(chatAccess.chatId, chatId), eq(chatAccess.principalType, p.type), eq(chatAccess.principalId, p.id)))
+  }
+
+  /** A person just got an account: hand back the grants that were waiting for their email, removing the pending rows. */
+  async takePendingGrants(email: string): Promise<{ chatId: string; role: GrantRole; grantedBy: string | null }[]> {
+    return this.db.delete(pendingGrants).where(eq(pendingGrants.email, normalizeEmail(email))).returning()
   }
 
   /** Admin: take or hand over ownership (used for chats from before ownership existed). */

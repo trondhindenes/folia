@@ -150,3 +150,18 @@ export const chatAccess = pgTable(
   },
   (t) => [primaryKey({ columns: [t.chatId, t.principalType, t.principalId] })]
 )
+
+/** Grants to people who have no account yet; converted to chat_access rows when they sign up. */
+export const pendingGrants = pgTable(
+  'pending_grants',
+  {
+    chatId: uuid('chat_id')
+      .notNull()
+      .references(() => chats.chatId, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: text('role').$type<'member' | 'viewer'>().notNull(),
+    grantedBy: uuid('granted_by'),
+    grantedAt: ts('granted_at').notNull().defaultNow()
+  },
+  (t) => [primaryKey({ columns: [t.chatId, t.email] })]
+)
