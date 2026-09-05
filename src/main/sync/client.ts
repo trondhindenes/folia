@@ -1,5 +1,7 @@
 import type {
+  ChatAccess,
   ClaimLoginResponse,
+  DirectoryResponse,
   Envelope,
   LoginPollResponse,
   MeResponse,
@@ -61,7 +63,6 @@ export class SyncClient {
     this.ws = ws
     ws.addEventListener('open', () => {
       this.send({ type: 'auth', token })
-      if (this.subscribed.size) this.send({ type: 'subscribe', chatIds: [...this.subscribed] })
     })
     ws.addEventListener('message', (ev) => {
       try {
@@ -69,6 +70,7 @@ export class SyncClient {
         if (msg.type === 'hello') {
           this.authenticated = true
           this.retryMs = 1000
+          if (this.subscribed.size) this.send({ type: 'subscribe', chatIds: [...this.subscribed] })
           this.handlers.onOpen(msg.user)
         }
         this.handlers.onMessage(msg)
@@ -114,6 +116,11 @@ export class SyncClient {
     const fresh = chatIds.filter((id) => !this.subscribed.has(id))
     for (const id of fresh) this.subscribed.add(id)
     if (fresh.length && this.connected) this.send({ type: 'subscribe', chatIds: fresh })
+  }
+
+  unsubscribe(chatIds: string[]): void {
+    for (const id of chatIds) this.subscribed.delete(id)
+    if (chatIds.length && this.connected) this.send({ type: 'unsubscribe', chatIds })
   }
 
   private send(msg: WsClientMessage): void {
@@ -176,6 +183,14 @@ export class SyncClient {
 
   listChats(): Promise<SharedChatListing[]> {
     return this.request('/chats')
+  }
+
+  directory(): Promise<DirectoryResponse> {
+    return this.request('/directory')
+  }
+
+  access(chatId: string): Promise<ChatAccess> {
+    return this.request(`/chats/${chatId}/access`)
   }
 
   eventsSince(chatId: string, since: number): Promise<Envelope[]> {

@@ -1,10 +1,11 @@
 // Sync server: one process, one Postgres database, one blob dir. Every request
-// except sign-in carries a session token; see src/auth for identity.
+// except sign-in carries a session token (src/auth); every chat route is
+// checked against the chat's owner and grants (src/access.ts).
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
-import type { PostEventBody, PostRelayBody, UserInfo, WsClientMessage, WsServerMessage } from '@ai-chat-tool/protocol'
+import type { PostEventBody, PostRelayBody, ShareRole, SyncEvent, UserInfo, WsClientMessage, WsServerMessage } from '@ai-chat-tool/protocol'
 import { createDb, databaseUrl, describeDbError, runMigrations } from './db/index.ts'
 import { FileBlobStore } from './blob-store.ts'
 import { Store } from './store.ts'
@@ -12,7 +13,8 @@ import { loadConfig } from './config.ts'
 import { AuthService, toUserInfo } from './auth/service.ts'
 import { buildProviders } from './auth/providers.ts'
 import { AuthRoutes, type Principal } from './auth/routes.ts'
-import { HttpError, json, readBody, type Req, type Res } from './http.ts'
+import { AccessService, atLeast, type Actor } from './access.ts'
+import { HttpError, json, readBody, readJson, type Req, type Res } from './http.ts'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const DATA_DIR = process.env.DATA_DIR ?? new URL('../data', import.meta.url).pathname
@@ -30,6 +32,7 @@ const { db, client: dbClient } = createDb(dbUrl)
 const store = new Store(db)
 const blobStore = new FileBlobStore(db, join(DATA_DIR, 'blobs'))
 const auth = new AuthService(db, config)
+const access = new AccessService(db)
 const providers = buildProviders(config.providers, auth)
 const authRoutes = new AuthRoutes(auth, providers, config, log)
 
@@ -61,13 +64,47 @@ function send(ws: WebSocket, msg: WsServerMessage): void {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
 }
 
-function broadcast(chatId: string | null, msg: WsServerMessage): void {
+/** To every socket following the chat. Subscriptions are only granted to users with access. */
+function broadcast(chatId: string, msg: WsServerMessage): void {
+  for (const [ws, s] of sockets) if (s.chats.has(chatId)) send(ws, msg)
+}
+
+/** Tell every online user who can see the chat that it exists (or changed title). */
+async function announce(chatId: string): Promise<void> {
+  const allowed = await access.usersWithAccess(chatId)
   for (const [ws, s] of sockets) {
-    if (chatId === null || s.chats.has(chatId)) send(ws, msg)
+    if (!allowed.has(s.user.id) && s.user.role !== 'admin') continue
+    const listing = await access.listing(chatId, actorOf(s.user))
+    if (listing) send(ws, { type: 'chat.listed', chat: listing })
   }
 }
 
+/** After a revoke: drop subscriptions of users who lost access and tell them. */
+async function evict(chatId: string): Promise<void> {
+  const allowed = await access.usersWithAccess(chatId)
+  for (const [ws, s] of sockets) {
+    if (!s.chats.has(chatId) || allowed.has(s.user.id) || s.user.role === 'admin') continue
+    s.chats.delete(chatId)
+    send(ws, { type: 'chat.removed', chatId })
+  }
+}
+
+function actorOf(u: UserInfo): Actor {
+  return { id: u.id, role: u.role }
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Minimum role each event type needs on an existing chat. */
+function neededRole(ev: SyncEvent): ShareRole {
+  switch (ev.type) {
+    case 'share.grant':
+    case 'share.revoke':
+      return 'owner'
+    default:
+      return 'member'
+  }
+}
 
 async function handle(req: Req, res: Res): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost')
@@ -88,32 +125,64 @@ async function handle(req: Req, res: Res): Promise<void> {
 }
 
 async function handleApi(req: Req, res: Res, url: URL, parts: string[], method: string, principal: Principal): Promise<void> {
-  const { user } = principal
-  const by = user.displayName
+  const user = toUserInfo(principal.user)
+  const actor = actorOf(user)
+  const by = user.name
 
   if (parts[0] === 'chats') {
-    if (method === 'GET' && parts.length === 1) return json(res, 200, await store.listChats())
+    if (method === 'GET' && parts.length === 1) return json(res, 200, await access.listFor(actor))
     const chatId = parts[1]
     if (!chatId || !UUID.test(chatId)) return json(res, 400, { error: 'Bad chat id' })
+    const role = await access.roleFor(chatId, actor)
 
     if (method === 'GET' && parts[2] === 'events') {
+      if (!role) return json(res, 403, { error: 'No access to this chat' })
       const since = Number(url.searchParams.get('since') ?? 0)
       const events = await store.eventsSince(chatId, Number.isFinite(since) ? since : 0)
       if (events.length) log(`catch-up ${await chatLabel(chatId)} for ${by}: ${events.length} events after seq ${since}`)
       return json(res, 200, events)
     }
+    if (method === 'GET' && parts[2] === 'access') {
+      if (!role) return json(res, 403, { error: 'No access to this chat' })
+      return json(res, 200, await access.access(chatId, actor))
+    }
+    if (method === 'POST' && parts[2] === 'owner') {
+      // Admin: claim or hand over a chat, mainly for chats from before ownership existed.
+      if (user.role !== 'admin') return json(res, 403, { error: 'Admin only' })
+      const b = await readJson<{ userId?: string }>(req)
+      const target = b.userId ? await auth.getUser(b.userId) : principal.user
+      if (!target || !(await store.getChat(chatId))) return json(res, 404, { error: 'Not found' })
+      await access.setOwner(chatId, target.id)
+      log(`owner ${await chatLabel(chatId)}: set to ${target.displayName} by ${by}`)
+      return json(res, 200, await access.access(chatId, actor))
+    }
     if (method === 'POST' && parts[2] === 'events') {
       const body = JSON.parse((await readBody(req, 4 * 1024 * 1024)).toString('utf8')) as PostEventBody
       if (!body.clientId || !body.event?.type) return json(res, 400, { error: 'clientId and event required' })
-      // The author is whoever holds the session, never what the client claims.
       const ev = body.event
+      const existing = await store.getChat(chatId)
+      if (existing && !atLeast(role, neededRole(ev))) return json(res, 403, { error: role ? 'Your role on this chat does not allow that' : 'No access to this chat' })
+      if (!existing && ev.type !== 'chat.upsert') return json(res, 409, { error: 'Unknown chat; send chat.upsert first' })
+      // The author is whoever holds the session, never what the client claims.
       if (ev.type === 'turn.prompt' || ev.type === 'artifact.write' || ev.type === 'artifact.delete') ev.author = by
+      if (ev.type === 'share.grant' || ev.type === 'share.revoke') {
+        if (!ev.principal || (ev.principal.type !== 'user' && ev.principal.type !== 'group') || !UUID.test(ev.principal.id ?? '')) {
+          return json(res, 400, { error: 'principal {type, id} required' })
+        }
+        if (ev.type === 'share.grant' && ev.role !== 'member' && ev.role !== 'viewer') return json(res, 400, { error: 'role must be member or viewer' })
+        const label = await access.resolvePrincipal(ev.principal)
+        if (!label) return json(res, 404, { error: 'No such user or group' })
+        if (ev.principal.type === 'user' && ev.principal.id === existing?.ownerId) return json(res, 409, { error: 'The owner always has access' })
+        ev.label = label
+      }
       try {
-        const isNew = !(await store.getChat(chatId))
         const envelope = await store.append(chatId, body.clientId, user.id, ev)
+        if (ev.type === 'share.grant') await access.applyGrant(chatId, ev.principal, ev.role, user.id)
+        if (ev.type === 'share.revoke') await access.applyRevoke(chatId, ev.principal)
         broadcast(chatId, { type: 'event', envelope })
-        if (ev.type === 'chat.upsert') broadcast(null, { type: 'chat.listed', chat: (await store.getChat(chatId))! })
-        await logEvent(chatId, body, by, isNew)
+        if (ev.type === 'chat.upsert' || ev.type === 'share.grant') await announce(chatId)
+        if (ev.type === 'share.revoke') await evict(chatId)
+        await logEvent(chatId, body, by, !existing)
         return json(res, 201, envelope)
       } catch (err) {
         log(`rejected event from ${by} for ${chatId.slice(0, 8)}: ${(err as Error).message}`)
@@ -121,6 +190,7 @@ async function handleApi(req: Req, res: Res, url: URL, parts: string[], method: 
       }
     }
     if (method === 'POST' && parts[2] === 'relay') {
+      if (!atLeast(role, 'member')) return json(res, 403, { error: 'No access to this chat' })
       const body = JSON.parse((await readBody(req, 1024 * 1024)).toString('utf8')) as PostRelayBody
       if (!body.clientId || !body.event?.type) return json(res, 400, { error: 'clientId and event required' })
       broadcast(chatId, { type: 'relay', envelope: { chatId, clientId: body.clientId, event: body.event } })
@@ -186,6 +256,12 @@ async function logEvent(chatId: string, body: PostEventBody, by: string, isNew: 
     case 'artifact.delete':
       log(`artifact ${label}: ${by} deleted ${ev.name}`)
       return
+    case 'share.grant':
+      log(`share ${label}: ${by} granted ${ev.role} to ${ev.principal.type} ${ev.label}`)
+      return
+    case 'share.revoke':
+      log(`share ${label}: ${by} revoked ${ev.principal.type} ${ev.label}`)
+      return
   }
 }
 
@@ -202,6 +278,24 @@ const wss = new WebSocketServer({ server, path: '/ws' })
 wss.on('connection', (ws, req) => {
   const peer = req.socket.remoteAddress?.replace(/^::ffff:/, '') ?? '?'
   const timer = setTimeout(() => ws.close(4401, 'auth timeout'), WS_AUTH_TIMEOUT_MS)
+  // Frames that arrive while the auth frame is still being checked wait here.
+  let pending: WsClientMessage[] | null = null
+  const handleMessage = (msg: WsClientMessage, s: Socket): void => {
+    if (msg.type === 'subscribe') {
+      void (async () => {
+        let added = 0
+        for (const id of msg.chatIds) {
+          if (!UUID.test(id) || s.chats.has(id)) continue
+          if (await access.roleFor(id, actorOf(s.user))) {
+            s.chats.add(id)
+            added++
+          }
+        }
+        if (added) log(`${s.user.name} follows ${added} chat(s), ${s.chats.size} total`)
+      })()
+    }
+    if (msg.type === 'unsubscribe') for (const id of msg.chatIds) s.chats.delete(id)
+  }
   ws.on('message', (raw) => {
     let msg: WsClientMessage
     try {
@@ -210,24 +304,22 @@ wss.on('connection', (ws, req) => {
       return
     }
     const s = sockets.get(ws)
-    if (!s) {
-      if (msg.type !== 'auth') return ws.close(4401, 'auth required')
-      void auth.authenticate(String(msg.token ?? '')).then((p) => {
-        if (ws.readyState !== WebSocket.OPEN) return
-        if (!p) return ws.close(4401, 'invalid session')
-        clearTimeout(timer)
-        const user = toUserInfo(p.user)
-        sockets.set(ws, { chats: new Set(), user })
-        log(`connected ${user.name} (${p.session.clientName}) from ${peer} (${sockets.size} online)`)
-        send(ws, { type: 'hello', serverId: SERVER_ID, user })
-      })
-      return
-    }
-    if (msg.type === 'subscribe') {
-      for (const id of msg.chatIds) if (UUID.test(id)) s.chats.add(id)
-      if (msg.chatIds.length) log(`${s.user.name} follows ${msg.chatIds.length} chat(s), ${s.chats.size} total`)
-    }
-    if (msg.type === 'unsubscribe') for (const id of msg.chatIds) s.chats.delete(id)
+    if (s) return handleMessage(msg, s)
+    if (pending) return void pending.push(msg)
+    if (msg.type !== 'auth') return ws.close(4401, 'auth required')
+    pending = []
+    void auth.authenticate(String(msg.token ?? '')).then((p) => {
+      if (ws.readyState !== WebSocket.OPEN) return
+      if (!p) return ws.close(4401, 'invalid session')
+      clearTimeout(timer)
+      const user = toUserInfo(p.user)
+      const socket: Socket = { chats: new Set(), user }
+      sockets.set(ws, socket)
+      log(`connected ${user.name} (${p.session.clientName}) from ${peer} (${sockets.size} online)`)
+      send(ws, { type: 'hello', serverId: SERVER_ID, user })
+      for (const queued of pending ?? []) handleMessage(queued, socket)
+      pending = null
+    })
   })
   ws.on('close', () => {
     clearTimeout(timer)
@@ -240,6 +332,8 @@ wss.on('connection', (ws, req) => {
 try {
   await runMigrations(db)
   await auth.ensureEveryoneGroup()
+  const legacy = await access.backfillLegacy()
+  if (legacy) log(`${legacy} chat(s) from before ownership existed are now shared with everyone; an admin can claim them`)
 } catch (err) {
   console.error(`database: ${describeDbError(err, dbUrl)}`)
   await dbClient.end().catch(() => {})

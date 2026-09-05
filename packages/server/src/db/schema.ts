@@ -9,7 +9,9 @@ export const chats = pgTable('chats', {
   chatId: uuid('chat_id').primaryKey(),
   title: text('title').notNull(),
   seq: integer('seq').notNull().default(0),
-  updatedAt: ts('updated_at').notNull()
+  updatedAt: ts('updated_at').notNull(),
+  /** Whoever first published the chat; null for chats from before ownership existed. */
+  ownerId: uuid('owner_id')
 })
 
 export const events = pgTable(
@@ -131,4 +133,20 @@ export const groupMembers = pgTable(
       .references(() => users.id, { onDelete: 'cascade' })
   },
   (t) => [primaryKey({ columns: [t.groupId, t.userId] })]
+)
+
+/** Materialised from share.grant / share.revoke events; the server enforces on this table. */
+export const chatAccess = pgTable(
+  'chat_access',
+  {
+    chatId: uuid('chat_id')
+      .notNull()
+      .references(() => chats.chatId, { onDelete: 'cascade' }),
+    principalType: text('principal_type').$type<'user' | 'group'>().notNull(),
+    principalId: uuid('principal_id').notNull(),
+    role: text('role').$type<'member' | 'viewer'>().notNull(),
+    grantedBy: uuid('granted_by'),
+    grantedAt: ts('granted_at').notNull().defaultNow()
+  },
+  (t) => [primaryKey({ columns: [t.chatId, t.principalType, t.principalId] })]
 )

@@ -20,6 +20,7 @@ export function Sidebar() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const topicDialog = useStore((s) => s.topicDialog)
   const openTopicDialog = useStore((s) => s.openTopicDialog)
+  const me = useStore((s) => s.syncStatus?.user?.id)
 
   const q = filter.trim().toLowerCase()
   const visible = useMemo(
@@ -31,15 +32,18 @@ export function Sidebar() {
       }),
     [chats, q]
   )
+  const isFromOthers = (c: Chat) => !!c.sharedAt && !!c.sharing?.ownerId && c.sharing.ownerId !== me
+  const fromOthers = useMemo(() => visible.filter(isFromOthers), [visible, me])
   const byTopic = useMemo(() => {
     const m = new Map<string | null, Chat[]>()
     for (const c of visible) {
+      if (isFromOthers(c)) continue
       const list = m.get(c.topicId) ?? []
       list.push(c)
       m.set(c.topicId, list)
     }
     return m
-  }, [visible])
+  }, [visible, me])
 
   function ChatRow({ chat }: { chat: Chat }) {
     const active = chat.id === selectedChatId
@@ -52,7 +56,10 @@ export function Sidebar() {
         )}
       >
         {chat.sharedAt && <Users size={12} className="shrink-0 text-accent" />}
-        <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+        <span className="min-w-0 flex-1 truncate" title={isFromOthers(chat) ? `Shared by ${chat.sharing?.ownerName ?? 'someone else'}` : undefined}>
+          {chat.title}
+        </span>
+        {isFromOthers(chat) && chat.sharing?.ownerName && <span className="max-w-[72px] truncate text-[10px] text-muted group-hover:hidden">{chat.sharing.ownerName}</span>}
         <span className="text-[11px] text-muted group-hover:hidden">{relativeTime(chat.updatedAt)}</span>
         <button
           onClick={(e) => {
@@ -130,6 +137,18 @@ export function Sidebar() {
         </button>
       </div>
       <div className="scroll-thin no-drag flex-1 overflow-y-auto px-2 pb-3">
+        {fromOthers.length > 0 && (
+          <div className="mb-2">
+            <div className="flex items-center gap-1 px-1 py-1 text-xs font-medium uppercase tracking-wide text-muted">
+              <button onClick={() => setCollapsed((c) => ({ ...c, __shared: !c.__shared }))} className="flex items-center gap-1">
+                {collapsed.__shared ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                <span>Shared with me</span>
+              </button>
+              <span className="ml-1 text-[10px] text-muted/70">{fromOthers.length}</span>
+            </div>
+            {!collapsed.__shared && <div className="space-y-0.5">{fromOthers.map((c) => <ChatRow key={c.id} chat={c} />)}</div>}
+          </div>
+        )}
         {topics.map((t) => <Section key={t.id} topic={t} list={byTopic.get(t.id) ?? []} />)}
         <Section topic={null} list={byTopic.get(null) ?? []} />
       </div>

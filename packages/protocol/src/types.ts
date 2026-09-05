@@ -1,4 +1,4 @@
-import type { UserInfo } from './sync'
+import type { ChatAccess, DirectoryResponse, Grant, Principal, UserInfo } from './sync'
 // Domain model shared between main, preload and renderer.
 // This is also the contract the future server API will expose.
 
@@ -43,6 +43,12 @@ export function parseTag(raw: string): Tag | null {
 /** Machine-readable properties of a chat (import origin, paths). Not tags. */
 export type ChatMetadata = Record<string, string>
 
+export interface ChatSharing {
+  ownerId: string | null
+  ownerName: string | null
+  grants: Grant[]
+}
+
 export interface Topic {
   id: string
   name: string
@@ -65,6 +71,8 @@ export interface Chat {
   workingDir: string | null
   /** Set when the chat is published to the sync server. */
   sharedAt: string | null
+  /** Owner and grants as last seen from the server; null for chats that were never shared. */
+  sharing: ChatSharing | null
   metadata: ChatMetadata
   tags: Tag[]
   /** Tags inherited from the containing topic. Read-only on the chat. */
@@ -162,6 +170,10 @@ export interface ServerSettings {
   url: string
   /** Stable id of this installation; the server echoes it on our own events. */
   clientId: string
+  /** Who Share hands a chat to without asking. Labels are kept so the list renders offline. */
+  defaultShareWith: Grant[]
+  /** Open the picker even when defaults exist. */
+  askBeforeShare: boolean
 }
 
 export interface AssistantSettings {
@@ -305,8 +317,12 @@ export interface Api {
     send(input: SendMessageInput): Promise<{ userMessage: Message; assistantMessage: Message }>
     cancel(chatId: string): Promise<void>
     summarize(chatId: string): Promise<Artifact>
-    /** Publish a chat to the sync server; everyone connected can see and take part. */
-    share(chatId: string): Promise<Chat>
+    /** Publish a chat to the sync server and grant access to the given principals. */
+    share(chatId: string, grants: Grant[]): Promise<Chat>
+    /** Owner only: add or change one grant on a shared chat. */
+    grant(chatId: string, grant: Grant): Promise<void>
+    /** Owner only: remove one grant. */
+    revoke(chatId: string, principal: Principal): Promise<void>
   }
   settings: {
     get(): Promise<Settings>
@@ -318,6 +334,10 @@ export interface Api {
   }
   sync: {
     status(): Promise<SyncStatus>
+    /** Users and groups on the server that a chat can be shared with. */
+    directory(): Promise<DirectoryResponse>
+    /** Live access list for a shared chat. */
+    access(chatId: string): Promise<ChatAccess>
   }
   auth: {
     /** Opens the server's sign-in page in the browser and resolves once the app holds a session. */

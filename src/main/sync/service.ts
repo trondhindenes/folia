@@ -6,8 +6,13 @@ import { join } from 'node:path'
 import type {
   BlobRef,
   Chat,
+  ChatAccess,
+  DirectoryResponse,
   Envelope,
   Events,
+  Grant,
+  Principal,
+  SharedChatListing,
   ImageAttachment,
   ImageMediaType,
   Message,
@@ -218,13 +223,18 @@ export class SyncService {
     }
   }
 
-  /** Publish an existing chat: snapshot, then its history and artifacts as turns. */
-  async share(chatId: string): Promise<Chat> {
+  /** Publish an existing chat: snapshot, history and artifacts as turns, then the grants. */
+  async share(chatId: string, grants: Grant[]): Promise<Chat> {
     const chat = chats.getChat(this.db, chatId)
     if (!chat) throw new Error('Chat not found')
     if (!this.client) throw new Error('Configure a sync server in Settings first')
-    if (chat.sharedAt) return chat
+    if (!this.status.user) throw new Error('Sign in to the sync server first')
+    if (chat.sharedAt) {
+      for (const g of grants) await this.grant(chatId, g)
+      return chats.getChat(this.db, chatId)!
+    }
     await this.post(chatId, { type: 'chat.upsert', chat: this.snapshot(chat) })
+    chats.setSharing(this.db, chatId, { ownerId: this.status.user.id, ownerName: this.status.user.name, grants: [] })
     const history = messages.listMessages(this.db, chatId)
     for (let i = 0; i < history.length; i++) {
       const m = history[i]
@@ -261,9 +271,45 @@ export class SyncService {
     }
     chats.setShared(this.db, chatId, new Date().toISOString())
     this.client.subscribe([chatId])
+    for (const g of grants) await this.grant(chatId, g)
     const updated = chats.getChat(this.db, chatId)!
     this.emit('chat:updated', { chat: updated })
     return updated
+  }
+
+  /** Owner only. The server stamps the label; our own event comes back and updates the local copy. */
+  async grant(chatId: string, g: Grant): Promise<void> {
+    if (!this.client) throw new Error('No sync server configured')
+    const env = await this.client.postEvent(chatId, { type: 'share.grant', principal: g.principal, role: g.role, label: g.label })
+    this.applySharingEvent(chatId, env.event)
+  }
+
+  async revoke(chatId: string, principal: Principal): Promise<void> {
+    if (!this.client) throw new Error('No sync server configured')
+    const env = await this.client.postEvent(chatId, { type: 'share.revoke', principal, label: '' })
+    this.applySharingEvent(chatId, env.event)
+  }
+
+  directory(): Promise<DirectoryResponse> {
+    if (!this.client) throw new Error('No sync server configured')
+    return this.client.directory()
+  }
+
+  access(chatId: string): Promise<ChatAccess> {
+    if (!this.client) throw new Error('No sync server configured')
+    return this.client.access(chatId)
+  }
+
+  /** Keeps the local owner/grants copy in step; used for our own and remote share events. */
+  private applySharingEvent(chatId: string, event: SyncEvent): void {
+    if (event.type !== 'share.grant' && event.type !== 'share.revoke') return
+    const cur = chats.getSharing(this.db, chatId) ?? { ownerId: null, ownerName: null, grants: [] }
+    const same = (a: Principal, b: Principal) => a.type === b.type && a.id === b.id
+    const grants = cur.grants.filter((g) => !same(g.principal, event.principal))
+    if (event.type === 'share.grant') grants.push({ principal: event.principal, role: event.role, label: event.label })
+    chats.setSharing(this.db, chatId, { ...cur, grants })
+    const chat = chats.getChat(this.db, chatId)
+    if (chat) this.emit('chat:updated', { chat })
   }
 
   private async uploadStored(chatId: string, images: StoredImage[]): Promise<BlobRef[]> {
@@ -356,29 +402,52 @@ export class SyncService {
   private onMessage(msg: WsServerMessage): void {
     if (msg.type === 'event') void this.receive(msg.envelope)
     else if (msg.type === 'relay') this.applyRelay(msg.envelope)
-    else if (msg.type === 'chat.listed') {
-      if (!chats.getChat(this.db, msg.chat.chatId)) void this.catchUp(msg.chat.chatId)
-    }
+    else if (msg.type === 'chat.listed') void this.listed(msg.chat)
+    else if (msg.type === 'chat.removed') this.removed(msg.chatId)
+  }
+
+  /** A chat we can see exists or changed: sync it, and record who owns it. */
+  private async listed(listing: SharedChatListing): Promise<void> {
+    const local = chats.getChat(this.db, listing.chatId)
+    if (!local || !local.sharedAt || local.sharing?.ownerName !== listing.ownerName) await this.catchUp(listing.chatId, listing)
+  }
+
+  /** We lost access: keep the local copy, stop syncing it. */
+  private removed(chatId: string): void {
+    const chat = chats.getChat(this.db, chatId)
+    if (!chat?.sharedAt) return
+    chats.setShared(this.db, chatId, null)
+    chats.setSharing(this.db, chatId, null)
+    this.client?.unsubscribe([chatId])
+    this.emit('chat:updated', { chat: chats.getChat(this.db, chatId)! })
   }
 
   private async catchUpAll(): Promise<void> {
     if (!this.client) return
     try {
       const listed = await this.client.listChats()
-      for (const c of listed) await this.catchUp(c.chatId)
+      for (const c of listed) await this.catchUp(c.chatId, c)
     } catch (err) {
       this.patch({ error: (err as Error).message })
     }
   }
 
   /** Fetch and apply everything after the last sequence we have for a chat. */
-  private async catchUp(chatId: string): Promise<void> {
+  private async catchUp(chatId: string, listing?: SharedChatListing): Promise<void> {
     if (!this.client || this.catchingUp.has(chatId)) return
     this.catchingUp.add(chatId)
     try {
       const since = chats.getChat(this.db, chatId) ? chats.getSyncSeq(this.db, chatId) : 0
       const events = await this.client.eventsSince(chatId, since)
       for (const env of events) await this.applyEnvelope(env)
+      const chat = chats.getChat(this.db, chatId)
+      if (chat && listing) {
+        // A chat we had locally (unshared, or access restored) is shared again.
+        if (!chat.sharedAt) chats.setShared(this.db, chatId, new Date().toISOString())
+        const cur = chats.getSharing(this.db, chatId) ?? { ownerId: null, ownerName: null, grants: [] }
+        chats.setSharing(this.db, chatId, { ...cur, ownerId: listing.ownerId, ownerName: listing.ownerName })
+        this.emit('chat:updated', { chat: chats.getChat(this.db, chatId)! })
+      }
       this.client.subscribe([chatId])
     } catch (err) {
       this.patch({ error: (err as Error).message })
@@ -402,6 +471,7 @@ export class SyncService {
     const mine = env.clientId === this.settings.get().server.clientId
     const existing = chats.getChat(this.db, env.chatId)
     if (existing && env.seq <= chats.getSyncSeq(this.db, env.chatId)) return
+    // Our own share events were applied when posted; everything else of ours is already local.
     if (!mine) await this.applyEvent(env)
     if (chats.getChat(this.db, env.chatId)) chats.setSyncSeq(this.db, env.chatId, env.seq)
   }
@@ -419,6 +489,7 @@ export class SyncService {
             sharedAt: env.ts,
             metadata: { source: 'shared', server: this.status.url }
           })
+          chats.setSharing(this.db, chatId, { ownerId: env.userId, ownerName: null, grants: [] })
         } else {
           chats.updateChat(this.db, chatId, { title: event.chat.title })
         }
@@ -493,6 +564,12 @@ export class SyncService {
         artifacts.removeArtifact(this.db, chatId, event.name)
         if (existingArtifact) this.search.removeArtifact(existingArtifact.id)
         this.emit('artifacts:changed', { chatId })
+        return
+      }
+      case 'share.grant':
+      case 'share.revoke': {
+        if (!chat) return
+        this.applySharingEvent(chatId, event)
         return
       }
     }

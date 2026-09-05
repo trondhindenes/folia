@@ -15,6 +15,13 @@
       "when": 1788588850297,
       "tag": "0001_cold_dust",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1788589739449,
+      "tag": "0002_wild_thor_girl",
+      "breakpoints": true
     }
   ]
 }

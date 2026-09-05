@@ -13,10 +13,10 @@ const api: Api = {
   app: ns('app', ['info']),
   settings: ns('settings', ['get', 'update']),
   search: ns('search', ['status', 'download', 'reindex', 'query']),
-  sync: ns('sync', ['status']),
+  sync: ns('sync', ['status', 'directory', 'access']),
   auth: ns('auth', ['signIn', 'cancelSignIn', 'signOut']),
   topics: ns('topics', ['list', 'create', 'update', 'remove']),
-  chats: ns('chats', ['list', 'get', 'create', 'update', 'remove', 'messages', 'send', 'cancel', 'summarize', 'share']),
+  chats: ns('chats', ['list', 'get', 'create', 'update', 'remove', 'messages', 'send', 'cancel', 'summarize', 'share', 'grant', 'revoke']),
   claudeSessions: ns('claudeSessions', ['list', 'import']),
   artifacts: ns('artifacts', ['list', 'read', 'write', 'remove', 'revealInFinder'])
 }

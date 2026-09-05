@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Download, LogIn, LogOut, RefreshCw } from 'lucide-react'
+import { ArrowLeft, Download, LogIn, LogOut, RefreshCw, Users } from 'lucide-react'
+import { PrincipalPicker } from './ShareDialog'
 import type { SearchServerState } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
@@ -32,6 +33,7 @@ export function SettingsPage() {
   const [port, setPort] = useState(String(settings?.search.port ?? 8108))
   const [serverUrl, setServerUrl] = useState(settings?.server.url ?? '')
   const [busy, setBusy] = useState<'download' | 'reindex' | null>(null)
+  const [editDefaults, setEditDefaults] = useState(false)
 
   useEffect(() => setPort(String(settings?.search.port ?? 8108)), [settings?.search.port])
   useEffect(() => setServerUrl(settings?.server.url ?? ''), [settings?.server.url])
@@ -128,6 +130,51 @@ export function SettingsPage() {
               </button>
             )}
           </Row>
+          <Row
+            label="Default share with"
+            hint={
+              settings.server.defaultShareWith.length
+                ? 'Share hands a chat to these people straight away. Use the … button next to Share to pick others.'
+                : 'Pick people or groups so Share is one click. Without defaults, Share opens the picker.'
+            }
+          >
+            <div className="flex max-w-[320px] flex-col items-end gap-2">
+              <div className="flex flex-wrap justify-end gap-1">
+                {settings.server.defaultShareWith.map((g) => (
+                  <span key={g.principal.type + g.principal.id} className="inline-flex items-center gap-1 rounded-full border border-line bg-paper px-2 py-0.5 text-xs">
+                    <Users size={11} className="text-muted" /> {g.label}
+                    <span className="text-muted">· {g.role}</span>
+                  </span>
+                ))}
+              </div>
+              <button
+                onClick={() => setEditDefaults(true)}
+                disabled={!sync?.user}
+                className="rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent disabled:opacity-40"
+                title={sync?.user ? undefined : 'Sign in first'}
+              >
+                {settings.server.defaultShareWith.length ? 'Change…' : 'Choose…'}
+              </button>
+            </div>
+          </Row>
+          {settings.server.defaultShareWith.length > 0 && (
+            <Row label="Ask before sharing" hint="Open the picker on Share even though defaults are set.">
+              <Toggle checked={settings.server.askBeforeShare} onChange={(v) => void updateSettings({ server: { askBeforeShare: v } })} />
+            </Row>
+          )}
+          {editDefaults && (
+            <PrincipalPicker
+              title="Default share with"
+              initial={settings.server.defaultShareWith}
+              confirmLabel="Save defaults"
+              allowEmpty
+              onClose={() => setEditDefaults(false)}
+              onConfirm={async (grants) => {
+                await updateSettings({ server: { defaultShareWith: grants } })
+                setEditDefaults(false)
+              }}
+            />
+          )}
           <Row label="Connection">
             <div className="flex items-center gap-2 text-sm">
               <span

@@ -49,6 +49,9 @@ export type SyncEvent =
     }
   | { type: 'artifact.write'; name: string; content: string; author: string; updatedAt: string }
   | { type: 'artifact.delete'; name: string; author: string }
+  /** Sharing changes are events too, so every participant sees who has access. `label` is stamped by the server. */
+  | { type: 'share.grant'; principal: Principal; role: GrantRole; label: string }
+  | { type: 'share.revoke'; principal: Principal; label: string }
 
 /** Ephemeral, never persisted. `turn.replace` resets the live reply text (retried responses). */
 export type RelayEvent =
@@ -76,6 +79,11 @@ export interface SharedChatListing {
   title: string
   seq: number
   updatedAt: string
+  /** Null for chats shared before ownership existed. */
+  ownerId: string | null
+  ownerName: string | null
+  /** The caller's role on this chat. */
+  role: ShareRole
 }
 
 /** Messages from the client over the WebSocket. `auth` must be the first frame. */
@@ -89,7 +97,51 @@ export type WsServerMessage =
   | { type: 'event'; envelope: Envelope }
   | { type: 'relay'; envelope: RelayEnvelope }
   | { type: 'chat.listed'; chat: SharedChatListing }
+  /** The caller lost access; stop syncing the chat. */
+  | { type: 'chat.removed'; chatId: string }
   | { type: 'hello'; serverId: string; user: UserInfo }
+
+// ---- sharing -------------------------------------------------------------
+
+export type PrincipalType = 'user' | 'group'
+
+export interface Principal {
+  type: PrincipalType
+  id: string
+}
+
+/** Owner comes from creating the chat (or being a server admin); grants carry member or viewer. */
+export type ShareRole = 'owner' | 'member' | 'viewer'
+export type GrantRole = 'member' | 'viewer'
+
+export interface Grant {
+  principal: Principal
+  role: GrantRole
+  /** Display name of the principal when the grant was made. */
+  label: string
+}
+
+export interface GroupInfo {
+  id: string
+  name: string
+  builtin: boolean
+  memberCount: number
+}
+
+/** Who a chat can be shared with. */
+export interface DirectoryResponse {
+  users: UserInfo[]
+  groups: GroupInfo[]
+}
+
+export interface ChatAccess {
+  chatId: string
+  ownerId: string | null
+  ownerName: string | null
+  /** The caller's role, null when they have none. */
+  role: ShareRole | null
+  grants: Grant[]
+}
 
 // ---- identity ------------------------------------------------------------
 

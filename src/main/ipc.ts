@@ -195,7 +195,9 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
       }
     },
     sync: {
-      status: () => sync.getStatus()
+      status: () => sync.getStatus(),
+      directory: () => sync.directory(),
+      access: (chatId) => sync.access(chatId)
     },
     auth: {
       signIn: () => sync.signIn(),
@@ -234,7 +236,9 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
         }
         return c
       },
-      share: (chatId) => sync.share(chatId),
+      share: (chatId, grants) => sync.share(chatId, grants),
+      grant: (chatId, grant) => sync.grant(chatId, grant),
+      revoke: (chatId, principal) => sync.revoke(chatId, principal),
       remove: (id) => {
         running.get(id)?.abort()
         chats.removeChat(db, id)

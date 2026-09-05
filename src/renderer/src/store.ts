@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Artifact, AssistantSettings, Chat, CreateTopicInput, ImageAttachment, Message, ModelId, SearchSettings, SearchStatus, ServerSettings, Settings, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
+import type { Artifact, AssistantSettings, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, SearchSettings, SearchStatus, ServerSettings, Settings, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
 
 interface State {
   ready: boolean
@@ -12,6 +12,12 @@ interface State {
   selectedArtifact: string | null
   summarizing: boolean
   error: string | null
+  /** Transient confirmation shown at the bottom, with an optional action. */
+  notice: { text: string; action?: { label: string; run(): void } } | null
+  /** Share dialog: null = closed, otherwise the chat id being shared or managed. */
+  shareDialog: string | null
+  /** Users and groups on the server, loaded on demand. */
+  directory: DirectoryResponse | null
   view: 'chat' | 'settings'
   settings: Settings | null
   searchStatus: SearchStatus | null
@@ -40,7 +46,13 @@ interface State {
   setError(msg: string | null): void
   setView(view: 'chat' | 'settings'): void
   updateSettings(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings>; assistant?: Partial<AssistantSettings> }): Promise<void>
-  shareChat(id: string): Promise<void>
+  /** Share with the given grants; with none given, uses the defaults or opens the picker. */
+  shareChat(id: string, grants?: Grant[]): Promise<void>
+  grantAccess(chatId: string, grant: Grant): Promise<void>
+  revokeAccess(chatId: string, principal: Principal): Promise<void>
+  openShareDialog(chatId: string | null): void
+  setNotice(notice: State['notice']): void
+  loadDirectory(): Promise<DirectoryResponse>
   openSearch(): void
   closeSearch(): void
   importClaudeSession(sessionId: string): Promise<void>
@@ -68,6 +80,9 @@ export const useStore = create<State>((set, get) => ({
   selectedArtifact: null,
   summarizing: false,
   error: null,
+  notice: null,
+  shareDialog: null,
+  directory: null,
   view: 'chat',
   settings: null,
   searchStatus: null,
@@ -228,13 +243,54 @@ export const useStore = create<State>((set, get) => ({
     set({ settings })
   },
 
-  async shareChat(id) {
+  async shareChat(id, grants) {
+    const server = get().settings?.server
+    if (!grants) {
+      if (server?.defaultShareWith.length && !server.askBeforeShare) grants = server.defaultShareWith
+      else return set({ shareDialog: id })
+    }
     try {
-      const chat = await window.api.chats.share(id)
+      const chat = await window.api.chats.share(id, grants)
       set((s) => ({ chats: upsert(s.chats, chat) }))
+      const who = grants.map((g) => g.label).join(', ')
+      get().setNotice({
+        text: grants.length ? `Shared with ${who}` : 'Shared, nobody else has access yet',
+        action: { label: 'Change', run: () => set({ shareDialog: id, notice: null }) }
+      })
     } catch (err) {
       set({ error: (err as Error).message })
     }
+  },
+
+  async grantAccess(chatId, grant) {
+    try {
+      await window.api.chats.grant(chatId, grant)
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async revokeAccess(chatId, principal) {
+    try {
+      await window.api.chats.revoke(chatId, principal)
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  openShareDialog(chatId) {
+    set({ shareDialog: chatId })
+  },
+
+  setNotice(notice) {
+    set({ notice })
+    if (notice) setTimeout(() => get().notice === notice && set({ notice: null }), 6000)
+  },
+
+  async loadDirectory() {
+    const directory = await window.api.sync.directory()
+    set({ directory })
+    return directory
   },
 
   openSearch() {

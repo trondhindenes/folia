@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, gt, isNull, lt, ne, sql } from 'drizzle-orm'
-import type { ServerRole, SessionInfo, UserInfo } from '@ai-chat-tool/protocol'
+import type { DirectoryResponse, GroupInfo, ServerRole, SessionInfo, UserInfo } from '@ai-chat-tool/protocol'
 import type { Db } from '../db/index.ts'
 import { credentials, groupMembers, groups, identities, invites, loginAttempts, sessions, users } from '../db/schema.ts'
 import type { ServerConfig } from '../config.ts'
@@ -236,6 +236,86 @@ export class AuthService {
     if (!user) throw new AuthError('Session vanished', 500)
     await this.db.delete(loginAttempts).where(eq(loginAttempts.id, loginId))
     return { token: attempt.pendingToken, user }
+  }
+
+  // ---- groups (admin managed; everyone can read) ------------------------
+
+  async listGroups(): Promise<GroupInfo[]> {
+    const rows = await this.db
+      .select({ id: groups.id, name: groups.name, builtin: groups.builtin, memberCount: sql<number>`count(${groupMembers.userId})::int` })
+      .from(groups)
+      .leftJoin(groupMembers, eq(groupMembers.groupId, groups.id))
+      .groupBy(groups.id)
+      .orderBy(asc(groups.name))
+    return rows
+  }
+
+  async getGroup(id: string): Promise<typeof groups.$inferSelect | null> {
+    const [g] = await this.db.select().from(groups).where(eq(groups.id, id))
+    return g ?? null
+  }
+
+  async findGroupByName(name: string): Promise<typeof groups.$inferSelect | null> {
+    const [g] = await this.db.select().from(groups).where(eq(groups.name, name.trim()))
+    return g ?? null
+  }
+
+  async createGroup(name: string): Promise<typeof groups.$inferSelect> {
+    const clean = name.trim()
+    if (!/^[\p{L}\p{N} ._-]{1,60}$/u.test(clean)) throw new AuthError('Group name may contain letters, digits, spaces, dots, dashes and underscores')
+    if (await this.findGroupByName(clean)) throw new AuthError('A group with that name already exists', 409)
+    const [g] = await this.db.insert(groups).values({ name: clean }).returning()
+    return g
+  }
+
+  async renameGroup(id: string, name: string): Promise<void> {
+    const g = await this.getGroup(id)
+    if (!g) throw new AuthError('Group not found', 404)
+    if (g.builtin) throw new AuthError('Built-in groups cannot be renamed', 409)
+    await this.db.update(groups).set({ name: name.trim() }).where(eq(groups.id, id))
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    const g = await this.getGroup(id)
+    if (!g) throw new AuthError('Group not found', 404)
+    if (g.builtin) throw new AuthError('Built-in groups cannot be deleted', 409)
+    await this.db.delete(groups).where(eq(groups.id, id))
+  }
+
+  async groupMembers(id: string): Promise<UserInfo[]> {
+    const rows = await this.db
+      .select({ user: users })
+      .from(groupMembers)
+      .innerJoin(users, eq(users.id, groupMembers.userId))
+      .where(eq(groupMembers.groupId, id))
+      .orderBy(asc(users.displayName))
+    return rows.map((r) => toUserInfo(r.user))
+  }
+
+  async addGroupMember(groupId: string, userId: string): Promise<void> {
+    const g = await this.getGroup(groupId)
+    if (!g) throw new AuthError('Group not found', 404)
+    if (g.builtin) throw new AuthError('Membership of built-in groups is automatic', 409)
+    if (!(await this.getUser(userId))) throw new AuthError('User not found', 404)
+    await this.db.insert(groupMembers).values({ groupId, userId }).onConflictDoNothing()
+  }
+
+  async removeGroupMember(groupId: string, userId: string): Promise<void> {
+    const g = await this.getGroup(groupId)
+    if (!g) throw new AuthError('Group not found', 404)
+    if (g.builtin) throw new AuthError('Membership of built-in groups is automatic', 409)
+    await this.db.delete(groupMembers).where(and(eq(groupMembers.groupId, groupId), eq(groupMembers.userId, userId)))
+  }
+
+  /** Ids of the groups a user belongs to. */
+  async groupIdsOf(userId: string): Promise<string[]> {
+    const rows = await this.db.select({ id: groupMembers.groupId }).from(groupMembers).where(eq(groupMembers.userId, userId))
+    return rows.map((r) => r.id)
+  }
+
+  async directory(): Promise<DirectoryResponse> {
+    const list = await this.db.select().from(users).where(eq(users.disabled, false)).orderBy(asc(users.displayName))
+    return { users: list.map(toUserInfo), groups: await this.listGroups() }
   }
 
   // ---- invites ---------------------------------------------------------

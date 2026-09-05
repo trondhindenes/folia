@@ -5,6 +5,8 @@
 //   pnpm --filter @ai-chat-tool/server admin users promote|demote|disable|enable alice@example.com
 //   pnpm --filter @ai-chat-tool/server admin users password alice@example.com
 //   pnpm --filter @ai-chat-tool/server admin invites create alice@example.com
+//   pnpm --filter @ai-chat-tool/server admin groups create|delete|members <name>
+//   pnpm --filter @ai-chat-tool/server admin groups add|remove <name> <email>
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
 import { loadConfig } from './config.ts'
@@ -17,7 +19,13 @@ const USAGE = `usage:
   admin users add <email> [--name <name>] [--admin] [--password <password>]
   admin users promote|demote|disable|enable <email>
   admin users password <email> [--password <password>]
-  admin invites create <email>`
+  admin invites create <email>
+  admin groups list
+  admin groups create <name>
+  admin groups delete <name>
+  admin groups members <name>
+  admin groups add <name> <email>
+  admin groups remove <name> <email>`
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string | true> } {
   const positional: string[] = []
@@ -49,7 +57,7 @@ async function askPassword(): Promise<string> {
 }
 
 const { positional, flags } = parseArgs(process.argv.slice(2))
-const [area, command, arg] = positional
+const [area, command, arg, arg2] = positional
 if (!area || !command) {
   console.log(USAGE)
   process.exit(1)
@@ -88,6 +96,29 @@ try {
     if (!u) throw new Error(`no user ${arg}`)
     await auth.setPassword(u.id, typeof flags.password === 'string' ? flags.password : await askPassword())
     console.log(`password updated for ${u.email}`)
+  } else if (area === 'groups' && command === 'list') {
+    for (const g of await auth.listGroups()) console.log(`${g.name}${g.builtin ? ' (built-in)' : ''}  ${g.memberCount} member(s)`)
+  } else if (area === 'groups' && command === 'create') {
+    if (!arg) throw new Error(USAGE)
+    const g = await auth.createGroup(arg)
+    console.log(`created group "${g.name}"`)
+  } else if (area === 'groups' && ['delete', 'members', 'add', 'remove'].includes(command)) {
+    if (!arg) throw new Error(USAGE)
+    const g = await auth.findGroupByName(arg)
+    if (!g) throw new Error(`no group "${arg}"`)
+    if (command === 'delete') {
+      await auth.deleteGroup(g.id)
+      console.log(`deleted group "${g.name}"`)
+    } else if (command === 'members') {
+      for (const u of await auth.groupMembers(g.id)) console.log(`${u.email}  "${u.name}"`)
+    } else {
+      if (!arg2) throw new Error(USAGE)
+      const u = await auth.findUserByEmail(arg2)
+      if (!u) throw new Error(`no user ${arg2}`)
+      if (command === 'add') await auth.addGroupMember(g.id, u.id)
+      else await auth.removeGroupMember(g.id, u.id)
+      console.log(`${command === 'add' ? 'added' : 'removed'} ${u.email} ${command === 'add' ? 'to' : 'from'} "${g.name}"`)
+    }
   } else if (area === 'invites' && command === 'create') {
     if (!arg) throw new Error(USAGE)
     const inv = await auth.createInvite(arg, null)

@@ -1,6 +1,6 @@
 # Users, groups, auth and sharing
 
-Status: phase 1 implemented (September 2026); phases 2 to 4 pending. `server-database.md`
+Status: phases 1 and 2 implemented (September 2026); phases 3 and 4 pending. `server-database.md`
 landed first so every table below is written once against Drizzle and Postgres.
 
 Today the server (`packages/server`) is an unauthenticated append-only event log with
@@ -246,12 +246,14 @@ users and groups; PGlite for zero-install dev.
 - [x] Unauthenticated HTTP and WebSocket are rejected; a revoked session is rejected
       on the next request; a socket without an auth frame is closed after 5 s
 - [x] Token never appears in `settings.json`, logs or URLs
-- [ ] User without access cannot list, catch up, subscribe, relay or post to a chat
-- [ ] Grant to a group makes the chat appear for an online member without restart;
-      revoke removes it and stops deltas
-- [ ] Default share with: one click shares with the configured principals; toast and
+- [x] User without access cannot list, catch up, subscribe, relay or post to a chat;
+      member cannot grant; viewer cannot prompt or relay
+- [x] Grant to a user or group makes the chat appear for an online member without
+      restart; revoke removes it from "Shared with me" and unsubscribes (verified with
+      two app instances)
+- [x] Default share with: one click shares with the configured principals; toast and
       sharing panel agree with `/chats/:id/access`
-- [ ] Existing pre-auth chats remain visible to everyone after upgrade
+- [x] Existing pre-auth chats remain visible to everyone after upgrade; admin can claim
 - [ ] OIDC login works against Microsoft Entra and Auth0 test tenants; proxy login
       works behind oauth2-proxy with the API not behind the proxy
 - [ ] `pnpm typecheck` clean

@@ -67,6 +67,14 @@ export class AuthRoutes {
           return json(res, 200, { ok: true }), true
         }
       }
+      if (parts[0] === 'directory' && method === 'GET' && parts.length === 1) {
+        this.require(principal)
+        return json(res, 200, await this.auth.directory()), true
+      }
+      if (parts[0] === 'groups' && method === 'GET' && parts[1] && UUID.test(parts[1]) && parts[2] === 'members') {
+        this.require(principal)
+        return json(res, 200, await this.auth.groupMembers(parts[1])), true
+      }
       if (parts[0] === 'admin') return await this.handleAdmin(req, res, parts, method, principal)
       return false
     } catch (err) {
@@ -220,6 +228,39 @@ export class AuthRoutes {
         const b = await readJson<{ password: string }>(req)
         if ((b.password ?? '').length < MIN_PASSWORD_LENGTH) throw new HttpError(400, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`)
         await this.auth.setPassword(parts[2], b.password)
+        return json(res, 200, { ok: true }), true
+      }
+    }
+    if (parts[1] === 'groups') {
+      if (method === 'GET' && parts.length === 2) return json(res, 200, await this.auth.listGroups()), true
+      if (method === 'POST' && parts.length === 2) {
+        const b = await readJson<{ name: string }>(req)
+        const g = await this.auth.createGroup(String(b.name ?? ''))
+        this.log(`admin ${admin.user.email} created group "${g.name}"`)
+        return json(res, 201, { id: g.id, name: g.name, builtin: g.builtin, memberCount: 0 }), true
+      }
+      const groupId = parts[2]
+      if (!groupId || !UUID.test(groupId)) return false
+      if (method === 'PATCH' && parts.length === 3) {
+        const b = await readJson<{ name: string }>(req)
+        await this.auth.renameGroup(groupId, String(b.name ?? ''))
+        return json(res, 200, { ok: true }), true
+      }
+      if (method === 'DELETE' && parts.length === 3) {
+        await this.auth.deleteGroup(groupId)
+        this.log(`admin ${admin.user.email} deleted group ${groupId}`)
+        return json(res, 200, { ok: true }), true
+      }
+      if (parts[3] === 'members' && method === 'POST' && parts.length === 4) {
+        const b = await readJson<{ userId?: string; email?: string }>(req)
+        const user = b.userId ? await this.auth.getUser(b.userId) : b.email ? await this.auth.findUserByEmail(b.email) : null
+        if (!user) throw new HttpError(404, 'User not found')
+        await this.auth.addGroupMember(groupId, user.id)
+        this.log(`admin ${admin.user.email} added ${user.email} to group ${groupId}`)
+        return json(res, 200, { ok: true }), true
+      }
+      if (parts[3] === 'members' && method === 'DELETE' && parts[4] && UUID.test(parts[4])) {
+        await this.auth.removeGroupMember(groupId, parts[4])
         return json(res, 200, { ok: true }), true
       }
     }

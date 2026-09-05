@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
-import type { Chat, ChatMetadata, CreateChatInput, UpdateChatInput } from '@ai-chat-tool/protocol'
+import type { Chat, ChatMetadata, ChatSharing, CreateChatInput, UpdateChatInput } from '@ai-chat-tool/protocol'
 import { DEFAULT_MODEL } from '@ai-chat-tool/protocol'
 import { now, type Db } from '../db'
 import { chatDir } from '../storage/paths'
@@ -16,6 +16,7 @@ interface Row {
   metadata: string
   shared_at: string | null
   sync_seq: number
+  sharing: string | null
   created_at: string
   updated_at: string
 }
@@ -29,6 +30,7 @@ function toChat(db: Db, r: Row): Chat {
     providerSessionId: r.provider_session_id,
     workingDir: r.working_dir,
     sharedAt: r.shared_at,
+    sharing: r.sharing ? (JSON.parse(r.sharing) as ChatSharing) : null,
     metadata: JSON.parse(r.metadata || '{}') as ChatMetadata,
     tags: getTags(db, 'chat', r.id),
     inheritedTags: r.topic_id ? getTags(db, 'topic', r.topic_id) : [],
@@ -100,6 +102,15 @@ export function touchChat(db: Db, id: string): void {
 
 export function setShared(db: Db, id: string, sharedAt: string | null): void {
   db.prepare('UPDATE chats SET shared_at = ? WHERE id = ?').run(sharedAt, id)
+}
+
+export function getSharing(db: Db, id: string): ChatSharing | null {
+  const r = db.prepare('SELECT sharing FROM chats WHERE id = ?').get(id) as { sharing: string | null } | undefined
+  return r?.sharing ? (JSON.parse(r.sharing) as ChatSharing) : null
+}
+
+export function setSharing(db: Db, id: string, sharing: ChatSharing | null): void {
+  db.prepare('UPDATE chats SET sharing = ? WHERE id = ?').run(sharing ? JSON.stringify(sharing) : null, id)
 }
 
 export function getSyncSeq(db: Db, id: string): number {

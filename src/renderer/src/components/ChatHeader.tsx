@@ -18,7 +18,11 @@ export function ChatHeader({ chat }: { chat: Chat }) {
   const openTopicDialog = useStore((s) => s.openTopicDialog)
   const enterReading = useStore((s) => s.enterReading)
   const shareChat = useStore((s) => s.shareChat)
+  const openShareDialog = useStore((s) => s.openShareDialog)
   const syncStatus = useStore((s) => s.syncStatus)
+  const sharing = chat.sharing
+  const mine = !sharing?.ownerId || sharing.ownerId === syncStatus?.user?.id
+  const sharedWith = sharing?.grants.map((g) => g.label).join(', ')
   const topic = topics.find((t) => t.id === chat.topicId)
   const hasInstructions = !!topic?.systemPrompt.trim()
   const [title, setTitle] = useState(chat.title)
@@ -78,21 +82,35 @@ export function ChatHeader({ chat }: { chat: Chat }) {
           {summarizing ? 'Summarizing…' : 'Summarize'}
         </button>
         {chat.sharedAt ? (
-          <span
-            className="no-drag inline-flex items-center gap-1.5 rounded-md border border-accent bg-accent-soft px-2.5 py-1 text-xs text-accent"
-            title={`Shared on ${syncStatus?.url ?? 'the sync server'} since ${new Date(chat.sharedAt).toLocaleString()}`}
-          >
-            <Users size={13} /> Shared
-          </span>
-        ) : (
           <button
-            onClick={() => shareChat(chat.id)}
-            disabled={!syncStatus?.connected}
-            className="no-drag inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-muted"
-            title={syncStatus?.connected ? 'Publish this chat to the sync server' : 'Sign in to a sync server in Settings to share'}
+            onClick={() => openShareDialog(chat.id)}
+            className="no-drag inline-flex items-center gap-1.5 rounded-md border border-accent bg-accent-soft px-2.5 py-1 text-xs text-accent"
+            title={
+              (mine ? `Shared by you${sharedWith ? ` with ${sharedWith}` : ', nobody else has access yet'}` : `Shared by ${sharing?.ownerName ?? 'someone else'}`) +
+              '. Click to see who has access.'
+            }
           >
-            <Share2 size={13} /> Share
+            <Users size={13} /> {mine ? 'Shared' : `Shared by ${sharing?.ownerName ?? '…'}`}
           </button>
+        ) : (
+          <span className="no-drag inline-flex">
+            <button
+              onClick={() => shareChat(chat.id)}
+              disabled={!syncStatus?.connected}
+              className="inline-flex items-center gap-1.5 rounded-l-md border border-line bg-paper px-2.5 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-muted"
+              title={syncStatus?.connected ? 'Share this chat through the sync server' : 'Sign in to a sync server in Settings to share'}
+            >
+              <Share2 size={13} /> Share
+            </button>
+            <button
+              onClick={() => openShareDialog(chat.id)}
+              disabled={!syncStatus?.connected}
+              className="-ml-px rounded-r-md border border-line bg-paper px-1.5 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-40 disabled:hover:border-line disabled:hover:text-muted"
+              title="Choose who to share with"
+            >
+              …
+            </button>
+          </span>
         )}
         <button
           onClick={() => enterReading({ kind: 'chat' })}

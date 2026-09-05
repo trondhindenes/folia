@@ -104,10 +104,21 @@ startup. If you ran the server before it used Postgres, move the old `log.db` on
 
 Then in Settings, set the server URL and choose Sign in. The app opens the server's sign-in page in
 your browser; once you are signed in there, the app picks up a session token and stores it encrypted
-with the OS keychain (never in `settings.json`). "Share" in a chat header uploads the chat's history
-and artifacts and subscribes to changes. Chats shared by others appear in the sidebar with a people
-icon. Access control is not there yet: every shared chat is visible to everyone signed in on the
-server. Per-user and per-group sharing is the next step (`docs/plans/auth-and-sharing.md`).
+with the OS keychain (never in `settings.json`).
+
+"Share" in a chat header uploads the chat's history and artifacts, subscribes to changes, and grants
+access to the people and groups you pick. Whoever shares a chat owns it; members can prompt and edit
+artifacts, viewers only read. Set **Default share with** in Settings and Share becomes one click,
+with a toast naming who got it and a link to change that. The `…` button next to Share always opens
+the picker. Once shared, the "Shared" badge opens the access list where the owner can add, change or
+revoke grants. Chats other people shared with you appear under "Shared with me" in the sidebar. When
+your access is revoked the local copy stays but stops syncing.
+
+Sharing changes are events in the chat's log like everything else, so every participant sees who
+has access; the server materialises them into an access table it enforces on every read and write.
+Server admins see every chat. Groups are created and populated by admins (`admin groups …` below);
+the built-in `everyone` group contains every user. Chats shared before ownership existed are
+readable by everyone; an admin can claim them (`POST /chats/:id/owner`).
 
 ### Server accounts
 
@@ -123,6 +134,8 @@ pnpm --filter @ai-chat-tool/server admin users list
 pnpm --filter @ai-chat-tool/server admin users add alice@example.com --name Alice   # prompts for a password
 pnpm --filter @ai-chat-tool/server admin invites create bob@example.com             # prints a one-time link
 pnpm --filter @ai-chat-tool/server admin users promote bob@example.com
+pnpm --filter @ai-chat-tool/server admin groups create "Team A"
+pnpm --filter @ai-chat-tool/server admin groups add "Team A" bob@example.com
 ```
 
 Passwords are hashed with scrypt. Session tokens are random, stored hashed on the server, expire
@@ -152,7 +165,8 @@ model and wire protocol, imported by both sides) and `packages/server` (sync ser
 ```
 packages/protocol/src/     domain model, IPC contract, sync wire protocol
 packages/server/src/       sync server: event log (Postgres via Drizzle), blob store, WebSocket fan-out
-packages/server/src/auth/  users, sessions, sign-in providers, login pages, admin routes; cli.ts is the admin CLI
+packages/server/src/auth/  users, groups, sessions, sign-in providers, login pages, admin routes; cli.ts is the admin CLI
+packages/server/src/access.ts  chat owners and grants: who may list, read, write and share
 packages/server/drizzle/   generated SQL migrations (pnpm --filter @ai-chat-tool/server db:generate)
 src/main/
   db/                      better-sqlite3, migrations in code

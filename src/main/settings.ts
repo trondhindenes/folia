@@ -14,7 +14,9 @@ function defaults(): Settings {
     },
     server: {
       url: '',
-      clientId: randomUUID()
+      clientId: randomUUID(),
+      defaultShareWith: [],
+      askBeforeShare: false
     },
     assistant: {
       webAccess: true
@@ -33,10 +35,10 @@ export class SettingsStore {
       try {
         const stored = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<Settings>
         // Older files carried a display name; the server profile owns that now.
-        const { url, clientId } = { ...this.value.server, ...(stored.server ?? {}) }
+        const { url, clientId, defaultShareWith, askBeforeShare } = { ...this.value.server, ...(stored.server ?? {}) }
         this.value = {
           search: { ...this.value.search, ...(stored.search ?? {}) },
-          server: { url, clientId },
+          server: { url, clientId, defaultShareWith: Array.isArray(defaultShareWith) ? defaultShareWith : [], askBeforeShare: !!askBeforeShare },
           assistant: { ...this.value.assistant, ...(stored.assistant ?? {}) }
         }
       } catch {
