@@ -19,35 +19,258 @@ Claude Agent SDK.
 - **Summary** – the Summarize button asks the model for a summary of the chat and writes it to
   the `SUMMARY.md` artifact.
 
-## Running
+## Running in development
+
+You need Node, pnpm, and Claude Code installed and signed in (`claude` on the command line
+should work). No API key is needed: the app runs the `claude` on your machine, found automatically
+or set under Settings → Assistant. Set `ANTHROPIC_API_KEY` in the environment if you prefer key
+based auth; the SDK picks it up.
 
 ```sh
 pnpm install
-pnpm dev        # dev server with hot reload
-pnpm build      # production build into out/
-pnpm package    # build and package dist/ (unsigned arm64 DMG and zip; `pnpm package:dir` for the bare Folia.app)
-pnpm typecheck
+pnpm dev        # start the app with hot reload
+pnpm typecheck  # strict TS for main, renderer and server
 ```
 
-`pnpm dev` first runs `scripts/dev-app-name.mjs`, which renames the Electron binary's bundle in
-`node_modules` so macOS shows "Folia" instead of "Electron" in the menu bar and Dock.
+`pnpm dev` runs the renderer through Vite, so UI edits show up immediately. Changes to the main
+process or preload need a restart of `pnpm dev`, or start it as `pnpm dev -- --watch` to have
+electron-vite rebuild and relaunch the app on those too. Before starting it runs
+`scripts/dev-app-name.mjs`, which renames the Electron binary's bundle in `node_modules` so macOS
+shows "Folia" instead of "Electron" in the menu bar and Dock. The development app uses the same data directory as the packaged one (see
+"Where your data lives"), so your chats are the same in both; point `AI_CHAT_DATA_DIR` somewhere
+else to keep an experiment separate.
 
-Authentication uses your existing Claude Code login (`claude` CLI). No API key is needed. The app does not bundle Claude Code: it runs the `claude` installed on your machine (found automatically, or set the path under Settings → Assistant), so install it and sign in once before the first chat.
-Set `ANTHROPIC_API_KEY` in the environment if you prefer key based auth; the SDK picks it up.
+## Building and installing
 
-## Data
+```sh
+pnpm build          # production build into out/ (run it with: pnpm exec electron .)
+pnpm package        # build and package into dist/: Folia-<version>-arm64.dmg and .zip
+pnpm package:dir    # build only the unpacked dist/mac-arm64/Folia.app
+```
 
-Everything lives under the Electron user data directory:
+Packaging is macOS arm64 only for now and the app is unsigned (`electron-builder.yml`); Windows,
+Linux, signing and auto-update are tracked in `docs/plans/packaging.md`. The packaged app does not
+bundle Claude Code either, so the machine it runs on needs `claude` installed and signed in.
+
+**Installing on macOS.** Either open the DMG and drag Folia onto the Applications folder shown
+next to it, or after `pnpm package:dir` drag `dist/mac-arm64/Folia.app` into `/Applications` in
+Finder. Because the build is unsigned, macOS treats it differently depending on where it came
+from:
+
+- An app you built on this machine has no quarantine flag and opens like any other app.
+- The same DMG or zip downloaded through a browser or AirDrop is quarantined, and Gatekeeper
+  will refuse it on first launch. Try to open it once, then go to System Settings → Privacy &
+  Security and click "Open Anyway" (on older macOS versions right-click the app and choose
+  Open). Or remove the flag from the command line:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/Folia.app
+  ```
+
+Upgrading is replacing `Folia.app` in Applications; chats, artifacts and settings live in the
+data directory and are untouched. Deleting the app does not delete them either.
+
+## User guide
+
+### The window
+
+The sidebar on the left lists your chats grouped by topic. The middle is the current chat, and
+the artifact panel on the right (toggle it with the document button in the chat header) holds the
+markdown files that belong to the chat. The gear at the bottom of the sidebar opens Settings.
+
+### The intended flow
+
+Folia is built for research that ends in a document, not in a chat transcript:
+
+1. **Think in the chat.** Ask questions, follow leads, paste screenshots, let the assistant search
+   the web (on by default, see Settings → Assistant). Replies stream in and stay in the chat.
+2. **Land results in artifacts.** When you ask for a note, a plan, a report or "write that down",
+   the assistant writes a markdown artifact next to the chat instead of burying it in a reply. It
+   reads the existing artifacts before editing one, and always writes the whole file, so you can
+   ask for revisions across many turns and the document keeps improving. You can also create and
+   edit artifacts by hand in the panel; the assistant sees your edits on its next turn.
+3. **Read it properly.** Open a finished artifact or the chat in reading mode, bookmark the parts
+   you want to come back to, and use Summarize to get a `SUMMARY.md` of a long chat.
+4. **Find it again.** Tags, topics and full-text search (Cmd+K) bring old work back.
+
+Artifacts are ordinary `.md` files on disk (see "Where your data lives"), so you can open them in
+any editor, copy them into a repository or paste them into a wiki. "Reveal in Finder" in the
+artifact toolbar jumps to the file.
+
+### Chats
+
+- **New chat**: the plus button at the top of the sidebar, or the plus that appears on a topic
+  header to start the chat inside that topic. A chat starts as "New chat" and gets a generated
+  title after the first exchange, unless you have already renamed it.
+- **Rename**: click the title in the chat header, type, press Enter or click away.
+- **Model**: the dropdown in the header switches between Opus 5, Sonnet 5 and Haiku 4.5 for the
+  next turn onwards.
+- **Move to a topic**: the topic dropdown in the header. "No topic" puts it in the unfiled group at
+  the bottom of the sidebar.
+- **Delete**: hover a chat in the sidebar and click the trash icon. This removes the chat, its
+  messages, its artifacts and its attachments from disk. There is no undo.
+- **Properties**: the info button under the title shows metadata such as the origin of an
+  imported Claude Code session, its working directory, creation time and the chat id.
+- **Images**: paste, drop or attach up to eight images per message.
+- **Filter**: the box at the top of the sidebar narrows the list by title or tag as you type. It
+  only looks at titles and tags; use Cmd+K to search inside messages and artifacts.
+
+The sidebar is ordered by last activity, most recent first, within each topic.
+
+### Topics (projects)
+
+A topic is a folder for related chats, and the place to put everything they have in common.
+Create one with the folder button in the sidebar; edit it with the gear that appears when you
+hover its header. A topic has:
+
+- **Name and description.**
+- **System prompt**: standing instructions for every chat in the topic, such as who you are, what
+  the project is and the format you want. It is sent with every turn, so editing it changes the
+  next reply in existing chats too. Chats in a topic with a prompt show a dashed "topic prompt"
+  chip; click it to edit.
+- **Tags** that every chat in the topic inherits (shown dashed on the chat).
+- **Default share with**, which overrides the list in Settings for chats in this topic.
+
+Deleting a topic keeps its chats and moves them to "No topic".
+
+### Tags
+
+Tags are plain keywords. Click "+ tag" under the chat title, type a word and press Enter; click
+the × on a chip to remove it. A leading `#` is ignored, so `#draft` and `draft` are the same tag.
+`key=value` is accepted for the few dimensions that need structure (`status=done`); the key is
+what identifies the tag, so adding `status=review` replaces `status=done`.
+
+Inherited topic tags appear dashed and cannot be removed on the chat, but a chat tag with the same
+key overrides the inherited one. Tags feed the sidebar filter and the tag facets in search.
+
+### Reading mode
+
+Reading mode is a full-window, distraction-free view of one chat transcript or one artifact.
+Open it with the book button in the chat header (the chat) or in the artifact toolbar (that
+artifact). Esc leaves it. In Settings → Reading mode you can bind a key such as Tab or
+Ctrl+Shift+R that toggles it from anywhere in a chat.
+
+A chat opens at the start of the latest reply; an artifact opens at the top. Cmd+F (Ctrl+F on
+Windows and Linux) finds text on the page, Enter and Shift+Enter step through the matches.
+
+**Bookmarks.** Click in the margin to the left of any paragraph, heading, list or code block to
+bookmark it; click again to remove it. ← and → jump between bookmarks, wrapping around, and the
+header shows how many there are with a "clear" link. Bookmarks anchor to a line of the underlying
+markdown, so they survive closing the app and reopening the chat. They are private to this
+machine and are never shared, even in shared chats.
+
+### Search
+
+Cmd+K (Ctrl+K on Windows and Linux) opens search across every message and artifact. Search is
+off by default because it runs a small local search engine (Typesense); turn it on under
+Settings → Search and indexing. The app downloads the engine once, starts it with the app and
+indexes every completed reply and every artifact write from then on. Use "Reindex everything"
+once after enabling it so existing chats are included. The dot next to "Search" in the sidebar is
+green when the engine is running. Search is available on macOS and Linux; see "How search works"
+below for the details and for the situation on Windows.
+
+What is searched: message text, artifact content, chat titles, artifact file names and chat
+metadata (so a Claude Code session id or working directory finds the imported chat). Results
+show a highlighted snippet, the chat, the artifact name and the topic; Enter or a click opens
+the chat and, for an artifact hit, the artifact.
+
+Query syntax:
+
+| You type | What it does |
+|---|---|
+| `retry budget` | Documents containing both words rank first; if nothing matches all of them, words are dropped one at a time until something does. The last word matches as a prefix while you type. |
+| `"retry budget"` | Exact phrase. |
+| `retry -budget` | Exclude documents containing a word. |
+| `retri budget` | One typo per word is tolerated. |
+| *(empty)* | Everything, newest first, which is useful together with the filters below. |
+
+Filters are the chips under the search box: **Messages** or **Artifacts** restricts the kind, and
+the tag chips (with counts) restrict to chats carrying that tag, including inherited topic tags.
+Filters combine with AND. There is no `tag:` or `topic:` syntax in the query itself.
+
+Search reads the local index only; chats other people shared with you are indexed like your own
+once they have arrived.
+
+### Working with others (optional)
+
+Everything above works with no account and no network beyond the model. Connecting to a
+collaboration server is opt-in and adds sharing and real-time collaboration on top:
+
+1. In Settings → Collaboration server, enter the server URL and click Sign in. Your browser opens
+   the server's sign-in page; once you are in, the app picks up the session and shows your name.
+2. In any chat, click **Share**. If Default share with is set (in Settings or on the topic) the
+   chat is shared with those people or groups immediately; otherwise, or with the `…` button, a
+   picker asks who gets access and with which role.
+3. Everyone you shared with sees the chat under "Shared with me" in their sidebar, with history,
+   artifacts and images. From then on prompts, streaming replies, artifact edits, title and tag
+   changes flow both ways live. Turns are independent, so two people can prompt at the same time.
+
+Roles: the person who shares owns the chat and controls access. **Members** can prompt and edit
+artifacts, **viewers** can only read. The "Shared" badge opens the access list to add, change or
+revoke grants, or to stop sharing altogether (others lose access, you keep your copy). You can
+share with someone who has no account yet by typing their email; the grant is pending until they
+sign in.
+
+Models still run on each participant's own machine with their own Claude login: the client that
+sends a prompt runs the turn and streams the reply through the server to everyone else. The
+server holds the chat log and images so latecomers and reconnecting clients can catch up; nothing
+is sent for chats you have not shared.
+
+Your local copy is always yours. Signing out, changing the server or losing access stops syncing
+but never deletes a chat. Running a server, accounts, single sign-on and administration are
+covered under "Sharing chats" below.
+
+### Where your data lives
+
+Everything the app stores is under one directory, so backing up or moving Folia means copying
+one folder while the app is closed:
+
+| Platform | Data directory |
+|---|---|
+| macOS | `~/Library/Application Support/folia/data/` |
+| Windows | `%APPDATA%\folia\data\` |
+| Linux | `~/.config/folia/data/` |
+
+Set `AI_CHAT_DATA_DIR` to run with a different directory (for example a second instance to test
+sharing with yourself).
 
 ```
-~/Library/Application Support/folia/data/
-  app.db                       SQLite: topics, chats, messages, tags, artifact index
-  chats/<chatId>/artifacts/    markdown files
+data/
+  app.db                        SQLite: topics, chats, messages, tags, artifact index, bookmarks
+  settings.json                 Settings (search, server URL, assistant options, reading key)
+  server-session.bin            Collaboration server session token, encrypted with the OS keychain
+  chats/<chatId>/
+    artifacts/<name>.md         Artifacts, one markdown file each
+    attachments/                Images you attached to messages
+  typesense/
+    bin/                        Downloaded search engine binary
+    data/, logs/                Search index and logs (rebuildable with "Reindex everything")
 ```
 
-The Claude Agent SDK keeps its own session transcripts under `~/.claude/projects/`, keyed by
-the chat directory. If a session can't be resumed the app rebuilds context from its own
-message history, so the SQLite database is the source of truth.
+`app.db` is the source of truth for chats and messages; artifact content lives only in the `.md`
+files, with `app.db` holding the index row. Editing an artifact file outside the app is picked up
+the next time it is read, but the search index and any shared copies only update through the app.
+
+The Claude Agent SDK keeps its own session transcripts under `~/.claude/projects/`, keyed by the
+chat's directory, so a chat can resume with full context. If that transcript is missing the app
+rebuilds the context from its own message history, so it is safe to delete. The Claude login
+itself belongs to Claude Code, not Folia.
+
+Nothing leaves your machine except model requests (through your Claude login), web searches when
+web access is on, the one-time Typesense download, and the chats you explicitly share.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Enter / Shift+Enter | Send / newline in the composer |
+| `/` at the start of the composer | Slash commands |
+| Cmd+K (Ctrl+K) | Search |
+| Cmd+F (Ctrl+F) | Find on this page (chat, artifact panel or reading mode) |
+| Esc | Leave reading mode, close find or search |
+| ← / → | Previous / next bookmark in reading mode |
+| ↑ / ↓ , Enter | Move through and open search results or commands |
+| Your reading key | Toggle reading mode (Settings → Reading mode) |
 
 ## Web access
 
@@ -76,16 +299,73 @@ Type `/` in the composer to see commands.
   get a `claude-code` tag; the session id, working directory and branch are stored as chat
   metadata and are searchable.
 
-## Search and indexing
+## How search works (Typesense)
 
-Settings (gear icon in the sidebar) has a "Search and indexing" section. When enabled, the app
-downloads a pinned Typesense server build into the data directory, starts it on launch, stops it
-on quit, and indexes every completed turn and every artifact write. Chat tags and inherited
-topic tags are stored on each document, so search can filter by tag. Editing tags, moving a
-chat between topics, or editing topic tags reindexes the affected chats. Cmd+K opens search.
+Full-text search is not built into the app itself. When you enable it, Folia runs a private copy
+of [Typesense](https://typesense.org), an open-source search server, next to the app and talks to
+it over HTTP on localhost. Nothing about your chats leaves the machine.
 
-Typesense files live in `data/typesense/` (binary, data, logs, pid file). Only the "binary"
-runtime exists today; Docker is a placeholder in the settings UI.
+**Lifecycle.** The version is pinned in `src/main/search/typesense-binary.ts` (30.2 today). The
+first time you enable search, or click Download in Settings → Search and indexing, the app
+fetches the official build for your platform from `dl.typesense.org` into `data/typesense/bin/`
+and unpacks it with `tar`. From then on the app starts the server on launch, bound to
+`127.0.0.1` on the configured port (8108 by default, change it if something else uses it), with
+CORS off and a random API key that was generated on first run and lives in `settings.json`. It
+stops the server on quit. The process id is written to `data/typesense/typesense.pid`, so a
+server left behind by a crash or force quit is adopted on the next start and stopped properly
+later. If some other Typesense is already listening on the port, the app uses it when it accepts
+the app's key and reports an error when it does not. The dot next to "Search" in the sidebar and
+the status row in Settings show the state.
+
+**Index.** There is one collection, named `documents_v<n>`, with one document per completed
+message and one per artifact. Each document carries the text, the chat title, the topic, the
+chat's own tags plus the tags inherited from its topic, the message role or artifact name, chat
+metadata flattened to text, and a timestamp. Because tags and topic are copied onto every
+document, editing tags, moving a chat between topics or editing topic tags reindexes that chat.
+Indexing is driven from the app's write paths (a reply completing, an artifact being written or
+deleted, a chat or topic changing) through a queue in the main process, and chats that arrive
+through sharing are indexed the same way. When the collection schema changes the version suffix
+is bumped, the old collection is dropped and everything is reindexed automatically on the next
+start. "Reindex everything" does the same on demand and is the fix for any gap you suspect.
+
+**Queries.** A search asks Typesense for matches across message and artifact content, chat
+title, artifact name and metadata, weighted in that order, with one typo per word allowed, prefix
+matching on the last word, tag facets for the chips, and results sorted by text match and then by
+date. Filters are Typesense filters on the kind and tag fields. The syntax users can type is in
+the user guide above.
+
+**On disk.** `data/typesense/` holds the binary (`bin/`), the index (`data/`), logs and the pid
+file. The index is derived data: the SQLite database and the artifact files are the source of
+truth, and you can delete `data/typesense/data/` at any time and reindex. It is never backed up
+by sharing and never sent to a server.
+
+### Windows
+
+Typesense does not publish a native Windows build (the project recommends Docker or WSL there),
+so on Windows the Download button fails with "No Typesense build for win32/x64" and search stays
+off. Everything else works: the sidebar filter still matches titles and tags, it is only
+full-text search over message and artifact content that is missing. The plan for a proper
+Windows answer, and for hiding the section there until it exists, is in
+`docs/plans/packaging.md`; a "Docker" runtime is a placeholder in Settings and not implemented.
+
+If you want search on Windows now, the app's habit of adopting a server that already listens on
+its port can be used. This is untested and not a supported configuration:
+
+1. Run Typesense 30.2 yourself, in Docker Desktop or in WSL, listening on `127.0.0.1:8108` with
+   `--api-key` set to the `search.apiKey` value from `%APPDATA%\folia\data\settings.json` and its
+   own data directory. For Docker:
+
+   ```powershell
+   docker run -d --name folia-typesense -p 127.0.0.1:8108:8108 -v folia-typesense:/data `
+     typesense/typesense:30.2 --data-dir /data --api-key <key from settings.json>
+   ```
+
+2. Create an empty file at `%APPDATA%\folia\data\typesense\bin\typesense-server-30.2`. The app
+   only checks that this file exists before trying the port; it never runs it when a healthy
+   server is already there.
+3. Enable search in Settings and click "Reindex everything".
+
+Keep the container running while the app is open; the app will not start or stop it for you.
 
 ## Sharing chats (prototype)
 
