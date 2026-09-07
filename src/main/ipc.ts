@@ -9,7 +9,9 @@ import * as topics from './repos/topics'
 import * as chats from './repos/chats'
 import * as messages from './repos/messages'
 import * as artifacts from './repos/artifacts'
+import * as bookmarks from './repos/bookmarks'
 import { ClaudeAgentProvider } from './ai/claude-agent'
+import { ClaudeCli } from './ai/claude-cli'
 import type { ChatProvider } from './ai/provider'
 import { fallbackTitle, generateTitle, summarizeChat } from './ai/tasks'
 import { importClaudeSession, listClaudeSessions } from './ai/claude-sessions'
@@ -57,7 +59,8 @@ export interface IpcDeps {
 
 export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): void {
   const db = openDb()
-  const provider: ChatProvider = new ClaudeAgentProvider()
+  const cli = new ClaudeCli()
+  const provider: ChatProvider = new ClaudeAgentProvider(() => cli.path(settings.get().assistant.claudePath))
   const running = new Map<string, AbortController>()
 
   function emit<E extends keyof Events>(event: E, payload: Events[E]): void {
@@ -183,7 +186,11 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
 
   const handlers: Handlers = {
     app: {
-      info: () => ({ dataDir: dataRoot(), version: app.getVersion() })
+      info: () => ({ dataDir: dataRoot(), version: app.getVersion() }),
+      claudeCli: () => {
+        cli.reset()
+        return cli.info(settings.get().assistant.claudePath)
+      }
     },
     settings: {
       get: () => settings.get(),
@@ -280,6 +287,11 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): voi
         search.reindexChat(chat.id)
         return chat
       }
+    },
+    bookmarks: {
+      list: (chatId) => bookmarks.listBookmarks(db, chatId),
+      toggle: (chatId, target, line) => bookmarks.toggleBookmark(db, chatId, target, line),
+      clear: (chatId) => bookmarks.clearBookmarks(db, chatId)
     },
     artifacts: {
       list: (chatId) => artifacts.listArtifacts(db, chatId),

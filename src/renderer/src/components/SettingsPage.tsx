@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, Download, LogIn, LogOut, RefreshCw, Users } from 'lucide-react'
 import { PrincipalPicker } from './ShareDialog'
 import { AdminPanel } from './AdminPanel'
-import type { SearchServerState } from '@ai-chat-tool/protocol'
+import type { ClaudeCliInfo, SearchServerState } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
+import { describeKey } from '../lib/keys'
 
 const STATE_LABEL: Record<SearchServerState, string> = {
   disabled: 'Disabled',
@@ -35,6 +36,18 @@ export function SettingsPage() {
   const [serverUrl, setServerUrl] = useState(settings?.server.url ?? '')
   const [busy, setBusy] = useState<'download' | 'reindex' | null>(null)
   const [editDefaults, setEditDefaults] = useState(false)
+  const [claudePath, setClaudePath] = useState(settings?.assistant.claudePath ?? '')
+  const [cli, setCli] = useState<ClaudeCliInfo | null>(null)
+
+  useEffect(() => setClaudePath(settings?.assistant.claudePath ?? ''), [settings?.assistant.claudePath])
+  useEffect(() => {
+    let alive = true
+    setCli(null)
+    void window.api.app.claudeCli().then((info) => alive && setCli(info))
+    return () => {
+      alive = false
+    }
+  }, [settings?.assistant.claudePath])
 
   useEffect(() => setPort(String(settings?.search.port ?? 8108)), [settings?.search.port])
   useEffect(() => setServerUrl(settings?.server.url ?? ''), [settings?.server.url])
@@ -75,6 +88,34 @@ export function SettingsPage() {
           <p className="mb-5 text-xs text-muted">What the assistant is allowed to do beyond replying and writing artifacts.</p>
           <Row label="Web access" hint="Lets the assistant search the web and read pages when a question needs current information. Searches show up under the reply.">
             <Toggle checked={settings.assistant.webAccess} onChange={(webAccess) => updateSettings({ assistant: { webAccess } })} />
+          </Row>
+          <Row
+            label="Claude Code"
+            hint={
+              !cli
+                ? 'Checking…'
+                : cli.path
+                  ? `Version ${cli.version} at ${cli.path}${cli.source === 'settings' ? ' (from the path below)' : ''}. Replies run through this install and its sign-in.`
+                  : 'The app runs the Claude Code CLI installed on this machine and does not bundle one.'
+            }
+          >
+            <input
+              value={claudePath}
+              onChange={(e) => setClaudePath(e.target.value)}
+              onBlur={() => claudePath.trim() !== settings.assistant.claudePath && void updateSettings({ assistant: { claudePath: claudePath.trim() } })}
+              placeholder="Found automatically"
+              title="Path to the claude executable; leave empty to find it automatically"
+              className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+            />
+          </Row>
+          {cli?.problem && <Note tone={cli.path ? 'info' : 'error'}>{cli.problem}</Note>}
+        </section>
+
+        <section className="mb-10 max-w-[640px]">
+          <h2 className="mb-1 text-base font-semibold">Reading mode</h2>
+          <p className="mb-5 text-xs text-muted">The distraction-free view of a chat or artifact. Esc always leaves it.</p>
+          <Row label="Reading mode toggle" hint="A key that enters and leaves reading mode from anywhere in a chat, for example Tab or Ctrl+Shift+R. Click the field and press the key; Backspace clears it.">
+            <KeyCapture value={settings.reading.toggleKey} onChange={(toggleKey) => void updateSettings({ reading: { toggleKey } })} />
           </Row>
         </section>
 
@@ -315,6 +356,33 @@ function Note({ tone, children }: { tone: 'error' | 'info'; children: React.Reac
     >
       {children}
     </div>
+  )
+}
+
+/** Shows a shortcut and records the next key pressed while focused. */
+function KeyCapture({ value, onChange }: { value: string; onChange(v: string): void }) {
+  const [focused, setFocused] = useState(false)
+  return (
+    <button
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onKeyDown={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.key === 'Escape') return e.currentTarget.blur()
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          onChange('')
+          return e.currentTarget.blur()
+        }
+        const combo = describeKey(e)
+        if (!combo) return
+        onChange(combo)
+        e.currentTarget.blur()
+      }}
+      className={cx('min-w-[8rem] rounded-md border bg-paper px-2 py-1 text-xs outline-none', focused ? 'border-accent' : 'border-line', value ? 'font-mono' : 'text-muted')}
+    >
+      {focused ? 'Press a key…' : value || 'Not set'}
+    </button>
   )
 }
 

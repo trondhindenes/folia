@@ -1,19 +1,31 @@
-appId: com.hindenes.ai-chat-tool
-productName: AI Chat Tool
+# Desktop packaging. See docs/plans/packaging.md for the full plan.
+# `pnpm package` builds installers for the current OS into dist/; `pnpm package:dir`
+# leaves the unpacked app in dist/ for a quick launch. Unsigned unless the
+# certificate variables (CSC_LINK, CSC_KEY_PASSWORD, APPLE_*) are set.
+appId: com.hindenes.folia
+productName: Folia
 directories:
   output: dist
-  buildResources: build
+  buildResources: build # icon.svg is the source; `pnpm icon` renders icon.png and icon.icns from it
 files:
   - out/**
   - package.json
+  # The app drives the Claude Code CLI installed on the machine (src/main/ai/claude-cli.ts);
+  # the SDK's optional per-platform binaries (190 MB each) never ship.
+  - "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
 asarUnpack:
   - "**/*.node"
-  - node_modules/@anthropic-ai/claude-agent-sdk*/**
+# better-sqlite3 ships N-API prebuilds for every platform; never rebuild against Electron.
 npmRebuild: false
 mac:
   category: public.app-category.productivity
   target:
-    - target: dir
-      arch: arm64
+    - target: dmg
+      arch: [arm64]
+    - target: zip
+      arch: [arm64]
   hardenedRuntime: false
+  # Unsigned until a Developer ID certificate is configured (docs/plans/packaging.md, step 5).
   identity: null
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}

@@ -120,7 +120,7 @@ export class AdminUi {
          <div class="card"><div class="stat">${chats}</div><div class="muted">shared chats</div></div>
        </div>
        <div class="card"><h2>This server</h2>
-         <p class="muted">Public URL ${h(this.config.publicUrl)} · sign-in providers: ${providers.map(h).join(', ') || 'none'} · sessions last ${this.config.sessionDays} days${this.config.file ? '' : ' · running on development defaults (no config.yml)'}</p>
+         <p class="muted">Public URL ${h(this.config.publicUrl)} · sign-in providers: ${providers.map(h).join(', ') || 'none'} · sessions last ${this.config.sessionDays} days${this.config.base === 'development' ? ' · running on development defaults (no config.yml)' : ''}</p>
        </div>`
     )
   }

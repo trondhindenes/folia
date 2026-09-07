@@ -1,4 +1,4 @@
-# AI Chat Tool
+# Folia
 
 Desktop client for AI chats and research. Electron + React + TypeScript, backed by the
 Claude Agent SDK.
@@ -25,14 +25,14 @@ Claude Agent SDK.
 pnpm install
 pnpm dev        # dev server with hot reload
 pnpm build      # production build into out/
-pnpm package    # build and package dist/mac-arm64/AI Chat Tool.app (unsigned)
+pnpm package    # build and package dist/ (unsigned arm64 DMG and zip; `pnpm package:dir` for the bare Folia.app)
 pnpm typecheck
 ```
 
 `pnpm dev` first runs `scripts/dev-app-name.mjs`, which renames the Electron binary's bundle in
-`node_modules` so macOS shows "AI Chat Tool" instead of "Electron" in the menu bar and Dock.
+`node_modules` so macOS shows "Folia" instead of "Electron" in the menu bar and Dock.
 
-Authentication uses your existing Claude Code login (`claude` CLI). No API key is needed.
+Authentication uses your existing Claude Code login (`claude` CLI). No API key is needed. The app does not bundle Claude Code: it runs the `claude` installed on your machine (found automatically, or set the path under Settings → Assistant), so install it and sign in once before the first chat.
 Set `ANTHROPIC_API_KEY` in the environment if you prefer key based auth; the SDK picks it up.
 
 ## Data
@@ -40,7 +40,7 @@ Set `ANTHROPIC_API_KEY` in the environment if you prefer key based auth; the SDK
 Everything lives under the Electron user data directory:
 
 ```
-~/Library/Application Support/ai-chat-tool/data/
+~/Library/Application Support/folia/data/
   app.db                       SQLite: topics, chats, messages, tags, artifact index
   chats/<chatId>/artifacts/    markdown files
 ```
@@ -99,7 +99,7 @@ pnpm server                     # starts packages/server on http://localhost:878
 ```
 
 The server keeps its event log in Postgres and connects to the compose database by default;
-set `DATABASE_URL` for anything else. Migrations under `packages/server/drizzle/` are applied on
+set `DATABASE_URL` (or `databaseUrl` in `config.yml`) for anything else. Migrations under `packages/server/drizzle/` are applied on
 startup. If you ran the server before it used Postgres, move the old `log.db` once with
 `pnpm --filter @ai-chat-tool/server db:import-sqlite`.
 
@@ -143,7 +143,21 @@ open self-signup on `http://localhost`. The first person to sign in becomes the 
 after that is a regular user. For anything beyond your own machine copy
 `packages/server/config.example.yml` to `packages/server/config.yml` (or point `CONFIG` at it), set
 `publicUrl` (https, with TLS terminated in front of the server), turn self-signup off, and create
-accounts with the admin CLI or invite links:
+accounts with the admin CLI or invite links.
+
+Every setting can also come from the environment, which wins over the file: `AI_CHAT_PUBLIC_URL`,
+`AI_CHAT_AUTH__PROVIDERS__MICROSOFT__CLIENT_SECRET` and so on (`__` separates path segments; the
+header of `config.example.yml` has the rules). `PORT` and `DATABASE_URL` work without the prefix. A
+container can therefore run without a file at all; as soon as any `AI_CHAT_*` variable other than
+port, data dir or database URL is set, the development defaults no longer apply and a sign-in
+provider must be enabled explicitly. `drizzle-kit` (`db:generate`) runs outside the server and reads
+only `DATABASE_URL`. To see what the server will actually use:
+
+```sh
+pnpm --filter @ai-chat-tool/server admin config      # effective configuration, secrets masked
+```
+
+Admin CLI:
 
 ```sh
 pnpm --filter @ai-chat-tool/server admin users list

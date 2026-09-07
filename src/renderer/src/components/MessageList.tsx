@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowDown, FileText, Globe, Search } from 'lucide-react'
+import { AlertCircle, ArrowDown, FileText, Globe, Loader2, Search } from 'lucide-react'
 import type { Message } from '@ai-chat-tool/protocol'
 import { Markdown } from './Markdown'
 import { MessageImages } from './MessageImages'
@@ -56,7 +56,7 @@ export function MessageList({ messages }: { messages: Message[] }) {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-    <div ref={scroller} onScroll={onScroll} className="scroll-thin flex-1 overflow-y-auto px-6 py-6">
+    <div ref={scroller} onScroll={onScroll} data-find-scope="chat" className="scroll-thin flex-1 overflow-y-auto px-6 py-6">
       <div className="mx-auto max-w-[760px] space-y-6">
         {messages.map((m) => (
           <div key={m.id} className={m.role === 'user' ? 'flex justify-end' : ''}>
@@ -74,19 +74,21 @@ export function MessageList({ messages }: { messages: Message[] }) {
               <div className="text-[14.5px]">
                 {m.content ? (
                   <Markdown>{m.content}</Markdown>
-                ) : m.status === 'streaming' ? (
+                ) : m.status === 'streaming' && !activity[m.id] ? (
                   <span className="inline-block h-4 w-2 animate-pulse rounded-sm bg-accent/60" />
                 ) : null}
-                {m.status === 'streaming' && m.content && (
+                {m.status === 'streaming' && m.content && !activity[m.id] && (
                   <span className="ml-0.5 inline-block h-4 w-2 animate-pulse rounded-sm bg-accent/60 align-text-bottom" />
                 )}
                 {m.status === 'streaming' && m.meta.remote && (
                   <div className="mt-1 text-[11px] text-muted">Claude is replying to {m.meta.author ?? 'someone else'}…</div>
                 )}
                 {m.status === 'streaming' && activity[m.id] && (
-                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2 py-1 text-[11px] text-muted">
-                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+                  // Same icon language as the finished tool chips below, plus a spinner: the cursor pill is hidden meanwhile.
+                  <div className="mt-2 flex w-fit max-w-full items-center gap-1.5 rounded-full border border-line bg-paper px-2.5 py-1 text-[11px] text-muted">
+                    {activity[m.id].startsWith('Searching') ? <Search size={11} className="shrink-0" /> : <Globe size={11} className="shrink-0" />}
                     <span className="max-w-[520px] truncate">{activity[m.id]}</span>
+                    <Loader2 size={11} className="shrink-0 animate-spin text-accent" />
                   </div>
                 )}
                 {m.status !== 'streaming' && m.meta.tools && m.meta.tools.length > 0 && (

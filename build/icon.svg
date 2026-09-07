@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- App icon source. Muted green squircle (macOS margins: 100px on each side) with a chat bubble holding a page. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6A8F72"/>
+      <stop offset="1" stop-color="#4E7257"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  <!-- speech bubble -->
+  <path fill="#F4F1E8" d="M292 268h440c46 0 84 38 84 84v264c0 46-38 84-84 84H480l-132 118c-14 12-36 3-36-16v-102h-20c-46 0-84-38-84-84V352c0-46 38-84 84-84z"/>
+  <!-- text lines on the bubble -->
+  <rect x="356" y="380" width="312" height="40" rx="20" fill="#4E7257"/>
+  <rect x="356" y="464" width="232" height="40" rx="20" fill="#4E7257"/>
+  <rect x="356" y="548" width="160" height="40" rx="20" fill="#4E7257"/>
+</svg>

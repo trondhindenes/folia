@@ -1,4 +1,5 @@
-import { app, BrowserWindow, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, clipboard, Menu, net, protocol, shell } from 'electron'
+import { existsSync, renameSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { registerIpc } from './ipc'
@@ -8,12 +9,24 @@ import { SettingsStore } from './settings'
 import { SearchService } from './search/service'
 import { SyncService } from './sync/service'
 
-const APP_NAME = 'AI Chat Tool'
+const APP_NAME = 'Folia'
 
 // Keep a stable data directory regardless of the display name or dev/packaged mode.
 app.setName(APP_NAME)
 // AI_CHAT_DATA_DIR lets a second instance run with its own data (handy for testing sharing).
-app.setPath('userData', process.env['AI_CHAT_DATA_DIR'] || join(app.getPath('appData'), 'ai-chat-tool'))
+app.setPath('userData', process.env['AI_CHAT_DATA_DIR'] || defaultUserData())
+
+/** The app was called "AI Chat Tool" before it became Folia; move that data directory once, before anything opens it. */
+function defaultUserData(): string {
+  const appData = app.getPath('appData')
+  const current = join(appData, 'folia')
+  const legacy = join(appData, 'ai-chat-tool')
+  if (!existsSync(current) && existsSync(legacy)) {
+    renameSync(legacy, current)
+    console.log(`[app] moved data directory from ${legacy} to ${current}`)
+  }
+  return current
+}
 
 // attachment://<chatId>/<file> serves images stored with messages.
 protocol.registerSchemesAsPrivileged([{ scheme: 'attachment', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -22,6 +35,13 @@ let win: BrowserWindow | null = null
 let search: SearchService | null = null
 let sync: SyncService | null = null
 let quitting = false
+
+/** http(s) or mailto, and not the dev server that hosts the renderer itself. */
+function isWebUrl(url: string): boolean {
+  const dev = process.env['ELECTRON_RENDERER_URL']
+  if (dev && url.startsWith(dev)) return false
+  return /^(https?:|mailto:)/i.test(url)
+}
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -43,9 +63,25 @@ function createWindow(): void {
 
   win.on('ready-to-show', () => win?.show())
   win.on('closed', () => (win = null))
+  // Web links open in the default browser, never inside the app: target=_blank goes
+  // through the window-open handler, a plain click through will-navigate.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url)
+    if (isWebUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!isWebUrl(url)) return
+    event.preventDefault()
+    void shell.openExternal(url)
+  })
+  // Right-click on a web link: copy or open it.
+  win.webContents.on('context-menu', (_event, params) => {
+    const url = params.linkURL
+    if (!url || !isWebUrl(url)) return
+    Menu.buildFromTemplate([
+      { label: 'Copy Link', click: () => clipboard.writeText(url) },
+      { label: 'Open in Browser', click: () => void shell.openExternal(url) }
+    ]).popup({ window: win ?? undefined })
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -56,6 +92,8 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  // Packaged builds carry the icon in the bundle; in development show it in the Dock too.
+  if (!app.isPackaged && process.platform === 'darwin') app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
   protocol.handle('attachment', (request) => {
     const url = new URL(request.url)
     const chatId = url.hostname

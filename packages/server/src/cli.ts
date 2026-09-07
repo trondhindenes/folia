@@ -7,10 +7,12 @@
 //   pnpm --filter @ai-chat-tool/server admin invites create alice@example.com
 //   pnpm --filter @ai-chat-tool/server admin groups create|delete|members <name>
 //   pnpm --filter @ai-chat-tool/server admin groups add|remove <name> <email>
+//   pnpm --filter @ai-chat-tool/server admin config        # effective configuration, secrets masked
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
-import { loadConfig } from './config.ts'
-import { createDb, databaseUrl, describeDbError, runMigrations } from './db/index.ts'
+import { stringify } from 'yaml'
+import { describeConfig, loadConfig, type ServerConfig } from './config.ts'
+import { createDb, describeDbError, runMigrations } from './db/index.ts'
 import { MIN_PASSWORD_LENGTH } from './auth/password.ts'
 import { AuthError, AuthService } from './auth/service.ts'
 
@@ -25,7 +27,8 @@ const USAGE = `usage:
   admin groups delete <name>
   admin groups members <name>
   admin groups add <name> <email>
-  admin groups remove <name> <email>`
+  admin groups remove <name> <email>
+  admin config`
 
 function parseArgs(argv: string[]): { positional: string[]; flags: Record<string, string | true> } {
   const positional: string[] = []
@@ -58,13 +61,30 @@ async function askPassword(): Promise<string> {
 
 const { positional, flags } = parseArgs(process.argv.slice(2))
 const [area, command, arg, arg2] = positional
+
+let config: ServerConfig
+try {
+  config = loadConfig()
+} catch (err) {
+  console.error((err as Error).message)
+  process.exit(1)
+}
+
+if (area === 'config' && !command) {
+  console.log(`# Effective configuration, secrets masked. File: ${config.file ?? '(none)'}. Base: ${config.base} defaults.`)
+  const described = describeConfig(config)
+  for (const [key, value] of Object.entries(described)) {
+    console.log(`# ${key}: from ${config.sources[key]}`)
+    process.stdout.write(stringify({ [key]: value }))
+  }
+  process.exit(0)
+}
 if (!area || !command) {
   console.log(USAGE)
   process.exit(1)
 }
 
-const config = loadConfig(Number(process.env.PORT ?? 8787))
-const { url } = databaseUrl()
+const url = config.databaseUrl
 const { db, client } = createDb(url)
 const auth = new AuthService(db, config)
 

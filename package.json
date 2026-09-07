@@ -1,6 +1,6 @@
 {
-  "name": "ai-chat-tool",
-  "productName": "AI Chat Tool",
+  "name": "folia",
+  "productName": "Folia",
   "version": "0.1.0",
   "description": "Desktop client for AI chats and research",
   "main": "./out/main/index.js",
@@ -12,8 +12,10 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && pnpm --filter @ai-chat-tool/server typecheck",
-    "package": "electron-vite build && electron-builder --mac --dir",
-    "server": "pnpm --filter @ai-chat-tool/server dev"
+    "package": "electron-vite build && electron-builder",
+    "package:dir": "electron-vite build && electron-builder --dir",
+    "server": "pnpm --filter @ai-chat-tool/server dev",
+    "icon": "electron scripts/render-icon.cjs"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

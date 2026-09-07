@@ -40,3 +40,18 @@ body { @apply bg-paper text-ink font-sans text-[14px] antialiased; margin: 0; ov
 .reading .prose-chat > * + * { margin-top: 0.9em; }
 .reading .prose-chat h1 { font-size: 1.6em; } .reading .prose-chat h2 { font-size: 1.3em; } .reading .prose-chat h3 { font-size: 1.1em; }
 .reading .prose-chat pre { font-size: 0.85em; }
+/* Bookmarks: every block carries data-line; the margin to its left toggles one. */
+.reading [data-line] { position: relative; }
+.reading [data-line]::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: -2.4em; width: 1.6em; cursor: pointer;
+  border-left: 3px solid transparent; border-radius: 2px;
+}
+.reading [data-line]:hover::before { border-color: var(--color-line); }
+.reading [data-line].bookmarked::before { border-color: var(--color-accent); }
+.reading table[data-line]::before { display: none; }
+/* On a jump the landed block fades and settles in from the direction of travel. */
+.reading .bookmark-flash-down { animation: bookmark-flash 1.2s ease-out, bookmark-settle-down 0.18s ease-out; }
+.reading .bookmark-flash-up { animation: bookmark-flash 1.2s ease-out, bookmark-settle-up 0.18s ease-out; }
+@keyframes bookmark-flash { from { background: color-mix(in srgb, var(--color-accent) 14%, transparent); } to { background: transparent; } }
+@keyframes bookmark-settle-down { from { transform: translateY(6px); } to { transform: none; } }
+@keyframes bookmark-settle-up { from { transform: translateY(-6px); } to { transform: none; } }

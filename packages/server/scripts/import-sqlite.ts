@@ -7,10 +7,12 @@ import Database from 'better-sqlite3'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { SyncEvent } from '@ai-chat-tool/protocol'
-import { createDb, databaseUrl, describeDbError, runMigrations } from '../src/db/index.ts'
+import { createDb, describeDbError, runMigrations } from '../src/db/index.ts'
+import { loadConfig } from '../src/config.ts'
 import { blobs, chats, events } from '../src/db/schema.ts'
 
-const dataDir = process.env.DATA_DIR ?? new URL('../data', import.meta.url).pathname
+const config = loadConfig()
+const dataDir = config.dataDir
 const file = process.argv[2] ? resolve(process.argv[2]) : join(dataDir, 'log.db')
 if (!existsSync(file)) {
   console.error(`no such file: ${file}`)
@@ -39,7 +41,7 @@ const srcBlobs = sqlite.prepare('SELECT hash, media_type, size, created_at FROM 
 }[]
 sqlite.close()
 
-const { url } = databaseUrl()
+const url = config.databaseUrl
 const { db, client } = createDb(url)
 try {
   await runMigrations(db)

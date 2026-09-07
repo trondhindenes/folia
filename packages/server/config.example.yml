@@ -1,4 +1,21 @@
-# Copy to config.yml (gitignored) or point CONFIG at it. `${VAR}` reads the environment.
+# Copy to config.yml (gitignored) or point CONFIG at it.
+#
+# Precedence, lowest first: built-in defaults, this file, then AI_CHAT_* environment
+# variables. In the file `${VAR}` reads the environment and fails when unset;
+# `${VAR:-default}` falls back instead. Any setting here can also be set from the
+# environment: `__` separates path segments and a segment matches the key with case
+# and underscores ignored, so
+#   AI_CHAT_PUBLIC_URL=https://chat.example.com                 -> publicUrl
+#   AI_CHAT_ADMINS=you@example.com,ops@example.com              -> admins (lists are comma-separated)
+#   AI_CHAT_AUTH__PROVIDERS__MICROSOFT__CLIENT_SECRET=...       -> auth.providers.microsoft.clientSecret
+#   AI_CHAT_AUTH__PROVIDERS__DEV__ENABLED=false                 -> turns a provider off for one deployment
+# PORT and DATABASE_URL are also accepted without the prefix. Unknown keys, in the file
+# or the environment, are an error. `pnpm --filter @ai-chat-tool/server admin config`
+# prints the effective result with secrets masked.
+
+# port: 8787                  # AI_CHAT_PORT or PORT
+# dataDir: ./data             # blob files; AI_CHAT_DATA_DIR
+# databaseUrl: postgres://ai_chat:ai_chat@localhost:5432/ai_chat   # AI_CHAT_DATABASE_URL or DATABASE_URL
 publicUrl: https://chat.example.com
 admins: [you@example.com]     # always admins; otherwise the first user to sign in is admin
 sessionDays: 30
@@ -44,7 +61,7 @@ auth:
     # link to the server log instead of sending it (development).
     email:
       enabled: false
-      from: AI Chat Tool <no-reply@example.com>
+      from: Folia <no-reply@example.com>
       transport: smtp
       smtp:
         host: smtp.example.com

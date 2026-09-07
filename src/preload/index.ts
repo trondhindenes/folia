@@ -10,7 +10,7 @@ function ns<K extends keyof Api>(name: K, methods: (keyof Api[K])[]): Api[K] {
 }
 
 const api: Api = {
-  app: ns('app', ['info']),
+  app: ns('app', ['info', 'claudeCli']),
   settings: ns('settings', ['get', 'update']),
   search: ns('search', ['status', 'download', 'reindex', 'query']),
   sync: ns('sync', ['status', 'directory', 'access', 'forgetServer']),
@@ -19,6 +19,7 @@ const api: Api = {
   topics: ns('topics', ['list', 'create', 'update', 'remove']),
   chats: ns('chats', ['list', 'get', 'create', 'update', 'remove', 'messages', 'send', 'cancel', 'summarize', 'share', 'grant', 'revoke', 'unshare']),
   claudeSessions: ns('claudeSessions', ['list', 'import']),
+  bookmarks: ns('bookmarks', ['list', 'toggle', 'clear']),
   artifacts: ns('artifacts', ['list', 'read', 'write', 'remove', 'revealInFinder'])
 }
 

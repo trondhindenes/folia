@@ -1,7 +1,8 @@
 // `pnpm db:migrate`: apply pending migrations without starting the server.
-import { createDb, databaseUrl, describeDbError, runMigrations } from './index.ts'
+import { createDb, describeDbError, runMigrations } from './index.ts'
+import { loadConfig } from '../config.ts'
 
-const { url } = databaseUrl()
+const { databaseUrl: url } = loadConfig()
 const { db, client } = createDb(url)
 try {
   await runMigrations(db)

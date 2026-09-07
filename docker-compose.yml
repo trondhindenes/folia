@@ -1,5 +1,5 @@
 # Local Postgres for the sync server (`pnpm server`). Credentials match the
-# server's default DATABASE_URL; override the env var for anything else.
+# server's default database URL; set DATABASE_URL (or databaseUrl in config.yml) for anything else.
 services:
   db:
     image: postgres:17

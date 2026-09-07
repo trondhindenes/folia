@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { PostEventBody, PostRelayBody, ShareRole, SyncEvent, UserInfo, WsClientMessage, WsServerMessage } from '@ai-chat-tool/protocol'
-import { createDb, databaseUrl, describeDbError, instanceId, runMigrations } from './db/index.ts'
+import { createDb, describeDbError, instanceId, runMigrations } from './db/index.ts'
 import { FileBlobStore } from './blob-store.ts'
 import { Store } from './store.ts'
 import { loadConfig } from './config.ts'
@@ -17,8 +17,6 @@ import { AccessService, atLeast, type Actor } from './access.ts'
 import { HttpError, json, readBody, readJson, wantsHtml, type Req, type Res } from './http.ts'
 import { AdminUi } from './admin/ui.ts'
 
-const PORT = Number(process.env.PORT ?? 8787)
-const DATA_DIR = process.env.DATA_DIR ?? new URL('../data', import.meta.url).pathname
 const MAX_BLOB_BYTES = 10 * 1024 * 1024
 const WS_AUTH_TIMEOUT_MS = 5000
 const SERVER_ID = randomUUID()
@@ -28,11 +26,10 @@ function log(msg: string): void {
   console.log(`${new Date().toISOString().slice(11, 19)} ${msg}`)
 }
 
-const config = loadConfig(PORT)
-const { url: dbUrl, fromEnv: dbFromEnv } = databaseUrl()
-const { db, client: dbClient } = createDb(dbUrl)
+const config = loadConfig()
+const { db, client: dbClient } = createDb(config.databaseUrl)
 const store = new Store(db)
-const blobStore = new FileBlobStore(db, join(DATA_DIR, 'blobs'))
+const blobStore = new FileBlobStore(db, join(config.dataDir, 'blobs'))
 const auth = new AuthService(db, config)
 const access = new AccessService(db)
 const providers = buildProviders(config.providers, auth, config.publicUrl, log)
@@ -382,14 +379,14 @@ try {
   const legacy = await access.backfillLegacy()
   if (legacy) log(`${legacy} chat(s) from before ownership existed are now shared with everyone; an admin can claim them`)
 } catch (err) {
-  console.error(`database: ${describeDbError(err, dbUrl)}`)
+  console.error(`database: ${describeDbError(err, config.databaseUrl)}`)
   await dbClient.end().catch(() => {})
   process.exit(1)
 }
 
-server.listen(PORT, async () => {
-  log(`listening on ${config.publicUrl} (port ${PORT})  data=${DATA_DIR}  db=${dbFromEnv ? 'DATABASE_URL' : 'default (docker compose)'}  chats=${await store.countChats()}`)
-  log(`auth: ${providers.map((p) => p.id).join(', ')}${config.file ? `  config=${config.file}` : '  (no config.yml: development defaults, password sign-in with open self-signup)'}`)
+server.listen(config.port, async () => {
+  log(`listening on ${config.publicUrl} (port ${config.port})  data=${config.dataDir}  db=${config.sources.databaseUrl === 'default' ? 'default (docker compose)' : `from ${config.sources.databaseUrl}`}  chats=${await store.countChats()}`)
+  log(`auth: ${providers.map((p) => p.id).join(', ')}  config=${config.file ?? '(no file)'}${config.base === 'development' ? '  development defaults: password sign-in with open self-signup' : ''}`)
   if (!(await auth.listUsers()).length) log('no users yet: the first person to sign in becomes admin')
 })
 

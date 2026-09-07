@@ -6,15 +6,7 @@ import postgres from 'postgres'
 import * as schema from './schema.ts'
 import { serverMeta } from './schema.ts'
 
-/** Used when DATABASE_URL is unset; matches docker-compose.yml at the repo root. */
-export const DEFAULT_DATABASE_URL = 'postgres://ai_chat:ai_chat@localhost:5432/ai_chat'
-
 export const MIGRATIONS_DIR = new URL('../../drizzle', import.meta.url).pathname
-
-export function databaseUrl(): { url: string; fromEnv: boolean } {
-  const url = process.env.DATABASE_URL
-  return url ? { url, fromEnv: true } : { url: DEFAULT_DATABASE_URL, fromEnv: false }
-}
 
 export function createDb(url: string) {
   const client = postgres(url, { max: 10, onnotice: () => {} })

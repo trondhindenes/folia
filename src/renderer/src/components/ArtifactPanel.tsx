@@ -210,7 +210,7 @@ export function ArtifactPanel() {
               spellCheck={false}
             />
           ) : (
-            <div className="scroll-thin flex-1 overflow-y-auto px-5 pb-6 text-[13.5px]">
+            <div data-find-scope="artifact" className="scroll-thin flex-1 overflow-y-auto px-5 pb-6 text-[13.5px]">
               <Markdown>{doc.content}</Markdown>
             </div>
           )}

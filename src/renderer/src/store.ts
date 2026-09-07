@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Artifact, AssistantSettings, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, SearchSettings, SearchStatus, ServerSettings, Settings, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
+import type { Artifact, AssistantSettings, Bookmark, BookmarkTarget, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, SearchSettings, SearchStatus, ServerSettings, Settings, SettingsPatch, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
 
 interface State {
   ready: boolean
@@ -8,6 +8,8 @@ interface State {
   selectedChatId: string | null
   messages: Record<string, Message[]>
   artifacts: Record<string, Artifact[]>
+  /** Reading-mode bookmarks per chat, local only. */
+  bookmarks: Record<string, Bookmark[]>
   artifactPanelOpen: boolean
   selectedArtifact: string | null
   summarizing: boolean
@@ -25,6 +27,8 @@ interface State {
   /** Live progress text per streaming assistant message id. */
   activity: Record<string, string>
   searchOpen: boolean
+  /** Find on this page (Ctrl-F / Cmd-F), not Typesense search. */
+  findOpen: boolean
   /** Topic dialog: null = closed, 'new' = create, otherwise the topic id being edited. */
   topicDialog: string | null
   readingMode: { kind: 'chat' } | { kind: 'artifact'; name: string } | null
@@ -41,11 +45,14 @@ interface State {
   updateTopic(id: string, input: UpdateTopicInput): Promise<void>
   removeTopic(id: string): Promise<void>
   loadArtifacts(chatId: string): Promise<void>
+  loadBookmarks(chatId: string): Promise<void>
+  toggleBookmark(chatId: string, target: BookmarkTarget, line: number): Promise<void>
+  clearBookmarks(chatId: string): Promise<void>
   openArtifact(name: string | null): void
   toggleArtifactPanel(): void
   setError(msg: string | null): void
   setView(view: 'chat' | 'settings'): void
-  updateSettings(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings>; assistant?: Partial<AssistantSettings> }): Promise<void>
+  updateSettings(patch: SettingsPatch): Promise<void>
   /** Share with the given grants; with none given, uses the defaults or opens the picker. */
   shareChat(id: string, grants?: Grant[]): Promise<void>
   grantAccess(chatId: string, grant: Grant): Promise<void>
@@ -56,6 +63,8 @@ interface State {
   loadDirectory(): Promise<DirectoryResponse>
   openSearch(): void
   closeSearch(): void
+  openFind(): void
+  closeFind(): void
   importClaudeSession(sessionId: string): Promise<void>
   openTopicDialog(target: string | 'new' | null): void
   enterReading(mode: { kind: 'chat' } | { kind: 'artifact'; name: string }): void
@@ -77,6 +86,7 @@ export const useStore = create<State>((set, get) => ({
   selectedChatId: null,
   messages: {},
   artifacts: {},
+  bookmarks: {},
   artifactPanelOpen: true,
   selectedArtifact: null,
   summarizing: false,
@@ -90,6 +100,7 @@ export const useStore = create<State>((set, get) => ({
   syncStatus: null,
   activity: {},
   searchOpen: false,
+  findOpen: false,
   topicDialog: null,
   readingMode: null,
 
@@ -153,7 +164,7 @@ export const useStore = create<State>((set, get) => ({
       const msgs = await window.api.chats.messages(id)
       set((s) => ({ messages: { ...s.messages, [id]: msgs } }))
     }
-    await get().loadArtifacts(id)
+    await Promise.all([get().loadArtifacts(id), get().loadBookmarks(id)])
   },
 
   async newChat(topicId = null) {
@@ -225,6 +236,21 @@ export const useStore = create<State>((set, get) => ({
   async loadArtifacts(chatId) {
     const list = await window.api.artifacts.list(chatId)
     set((s) => ({ artifacts: { ...s.artifacts, [chatId]: list } }))
+  },
+
+  async loadBookmarks(chatId) {
+    const list = await window.api.bookmarks.list(chatId)
+    set((s) => ({ bookmarks: { ...s.bookmarks, [chatId]: list } }))
+  },
+
+  async toggleBookmark(chatId, target, line) {
+    const list = await window.api.bookmarks.toggle(chatId, target, line)
+    set((s) => ({ bookmarks: { ...s.bookmarks, [chatId]: list } }))
+  },
+
+  async clearBookmarks(chatId) {
+    await window.api.bookmarks.clear(chatId)
+    set((s) => ({ bookmarks: { ...s.bookmarks, [chatId]: [] } }))
   },
 
   openArtifact(name) {
@@ -310,6 +336,14 @@ export const useStore = create<State>((set, get) => ({
     const directory = await window.api.sync.directory()
     set({ directory })
     return directory
+  },
+
+  openFind() {
+    set({ findOpen: true })
+  },
+
+  closeFind() {
+    set({ findOpen: false })
   },
 
   openSearch() {

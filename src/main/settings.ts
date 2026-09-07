@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AssistantSettings, SearchSettings, ServerSettings, Settings } from '@ai-chat-tool/protocol'
+import type { Settings, SettingsPatch } from '@ai-chat-tool/protocol'
 import { dataRoot } from './storage/paths'
 
 function defaults(): Settings {
@@ -19,7 +19,11 @@ function defaults(): Settings {
       askBeforeShare: false
     },
     assistant: {
-      webAccess: true
+      webAccess: true,
+      claudePath: ''
+    },
+    reading: {
+      toggleKey: ''
     }
   }
 }
@@ -39,7 +43,8 @@ export class SettingsStore {
         this.value = {
           search: { ...this.value.search, ...(stored.search ?? {}) },
           server: { url, clientId, defaultShareWith: Array.isArray(defaultShareWith) ? defaultShareWith : [], askBeforeShare: !!askBeforeShare },
-          assistant: { ...this.value.assistant, ...(stored.assistant ?? {}) }
+          assistant: { ...this.value.assistant, ...(stored.assistant ?? {}) },
+          reading: { ...this.value.reading, ...(stored.reading ?? {}) }
         }
       } catch {
         // Corrupt settings file: fall back to defaults and overwrite on next save.
@@ -52,11 +57,12 @@ export class SettingsStore {
     return structuredClone(this.value)
   }
 
-  update(patch: { search?: Partial<SearchSettings>; server?: Partial<ServerSettings>; assistant?: Partial<AssistantSettings> }): Settings {
+  update(patch: SettingsPatch): Settings {
     this.value = {
       search: { ...this.value.search, ...(patch.search ?? {}) },
       server: { ...this.value.server, ...(patch.server ?? {}) },
-      assistant: { ...this.value.assistant, ...(patch.assistant ?? {}) }
+      assistant: { ...this.value.assistant, ...(patch.assistant ?? {}) },
+      reading: { ...this.value.reading, ...(patch.reading ?? {}) }
     }
     this.save()
     return this.get()

@@ -36,7 +36,7 @@ export function page(title: string, body: string): string {
 export function loginPage(clientName: string, sections: string[]): string {
   return page(
     'Sign in',
-    `<h1>Sign in to AI Chat Tool</h1>
+    `<h1>Sign in to Folia</h1>
      <p class="hint" style="margin:0 0 14px">Signing in <strong>${escapeHtml(clientName)}</strong>. Close this tab if you did not start this from the app.</p>
      ${sections.join('\n')}`
   )

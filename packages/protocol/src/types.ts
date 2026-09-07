@@ -138,6 +138,18 @@ export interface Message {
   createdAt: string
 }
 
+/** Where a bookmark points: a source line of one message's content or of one artifact. Strictly local, never synced. */
+export type BookmarkTarget = { kind: 'message'; messageId: string } | { kind: 'artifact'; name: string }
+
+export interface Bookmark {
+  id: string
+  chatId: string
+  target: BookmarkTarget
+  /** 1-based line in the target's markdown source; the UI treats the rendered block starting there as the unit. */
+  line: number
+  createdAt: string
+}
+
 export type ArtifactKind = 'markdown'
 
 export interface Artifact {
@@ -181,12 +193,39 @@ export interface ServerSettings {
 export interface AssistantSettings {
   /** Let the assistant search the web and fetch pages (WebSearch / WebFetch tools). */
   webAccess: boolean
+  /** Path to the Claude Code executable. Empty: found automatically (native installer location, Homebrew, PATH). */
+  claudePath: string
+}
+
+/** The Claude Code CLI the app drives. Not bundled: it is the one installed on the machine. */
+export interface ClaudeCliInfo {
+  /** Empty when none was found. */
+  path: string
+  version: string
+  /** CLI version the SDK in this build was made for. */
+  sdkVersion: string
+  source: 'settings' | 'search'
+  /** Why it will not work, or a warning when it might not; null when fine. */
+  problem: string | null
+}
+
+export interface ReadingSettings {
+  /** Key combination that enters and leaves reading mode, e.g. "Tab" or "Ctrl+Shift+R". Empty: none. */
+  toggleKey: string
 }
 
 export interface Settings {
   search: SearchSettings
   server: ServerSettings
   assistant: AssistantSettings
+  reading: ReadingSettings
+}
+
+export interface SettingsPatch {
+  search?: Partial<SearchSettings>
+  server?: Partial<ServerSettings>
+  assistant?: Partial<AssistantSettings>
+  reading?: Partial<ReadingSettings>
 }
 
 export interface SyncStatus {
@@ -304,6 +343,8 @@ export interface AppInfo {
 export interface Api {
   app: {
     info(): Promise<AppInfo>
+    /** Re-checks the installed Claude Code CLI. */
+    claudeCli(): Promise<ClaudeCliInfo>
   }
   topics: {
     list(): Promise<Topic[]>
@@ -332,11 +373,7 @@ export interface Api {
   }
   settings: {
     get(): Promise<Settings>
-    update(patch: {
-      search?: Partial<SearchSettings>
-      server?: Partial<ServerSettings>
-      assistant?: Partial<AssistantSettings>
-    }): Promise<Settings>
+    update(patch: SettingsPatch): Promise<Settings>
   }
   sync: {
     status(): Promise<SyncStatus>
@@ -374,6 +411,13 @@ export interface Api {
   claudeSessions: {
     list(input: { q?: string; limit?: number }): Promise<{ sessions: ClaudeSessionInfo[]; total: number }>
     import(input: ImportClaudeSessionInput): Promise<Chat>
+  }
+  /** Reading-position bookmarks, local to this install. */
+  bookmarks: {
+    list(chatId: string): Promise<Bookmark[]>
+    /** Adds the bookmark, or removes it if one exists at that target and line. Returns the chat's bookmarks. */
+    toggle(chatId: string, target: BookmarkTarget, line: number): Promise<Bookmark[]>
+    clear(chatId: string): Promise<void>
   }
   artifacts: {
     list(chatId: string): Promise<Artifact[]>

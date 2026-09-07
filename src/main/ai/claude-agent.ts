@@ -185,9 +185,13 @@ async function run(prompt: Prompt, options: Options, events: Partial<TurnEvents>
 export class ClaudeAgentProvider implements ChatProvider {
   readonly id = 'claude-agent-sdk'
 
+  /** `executable` resolves the installed Claude Code CLI (src/main/ai/claude-cli.ts); the app bundles none. */
+  constructor(private readonly executable: () => Promise<string>) {}
+
   async runTurn(input: TurnInput, events: TurnEvents): Promise<TurnResult> {
     const server = artifactServer(input.artifacts, events.onArtifactWritten)
     const base: Options = {
+      pathToClaudeCodeExecutable: await this.executable(),
       cwd: input.cwd,
       model: input.model,
       systemPrompt: { type: 'custom', prompt: systemPromptFor(input.instructions, !!input.author, !!input.webAccess) },
@@ -228,6 +232,7 @@ export class ClaudeAgentProvider implements ChatProvider {
     const out = await run(
       input.prompt,
       {
+        pathToClaudeCodeExecutable: await this.executable(),
         model: input.model,
         systemPrompt: { type: 'custom', prompt: input.system },
         settingSources: [],

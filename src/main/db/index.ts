@@ -72,7 +72,18 @@ const MIGRATIONS: string[] = [
   `,
   `ALTER TABLE chats ADD COLUMN sharing TEXT;`,
   `ALTER TABLE topics ADD COLUMN default_share_with TEXT;`,
-  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
+  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  `
+  CREATE TABLE IF NOT EXISTS bookmarks (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (chat_id, target_kind, target_id, line)
+  );
+  `
 ]
 
 export function openDb(): Db {
