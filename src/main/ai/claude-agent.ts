@@ -1,7 +1,7 @@
 import { createSdkMcpServer, query, tool, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import type { ImageAttachment, Message } from '@ai-chat-tool/protocol'
-import type { ArtifactBridge, ChatProvider, CompletionInput, TurnEvents, TurnInput, TurnResult } from './provider'
+import type { BackendModelMap, BackendSettings, ImageAttachment, Message, ModelId } from '@ai-chat-tool/protocol'
+import type { ArtifactBridge, ChatProvider, CompletionInput, ReferenceBridge, TurnEvents, TurnInput, TurnResult } from './provider'
 
 const SYSTEM_PROMPT = `You are the assistant inside a personal desktop research client.
 Each conversation is a "chat" that can hold markdown artifacts (documents that live alongside the chat).
@@ -20,10 +20,29 @@ const GROUP_NOTE = `## Shared chat
 
 Several people take part in this chat. Each user turn starts with the author's name followed by a colon. Address the person who asked the latest question, and use the names when referring to what others said.`
 
-function systemPromptFor(instructions: string | undefined, group: boolean, web: boolean): string {
+/**
+ * The manifest names the documents but never carries their content: the model reads what it
+ * needs through read_reference, so a large doc costs nothing on turns that do not touch it.
+ */
+function referenceNote(refs: { label: string; origin: string; available: boolean }[]): string {
+  const lines = refs.map((r) => `- ${r.label} — ${r.origin}${r.available ? '' : ' (currently unavailable)'}`)
+  return `## Reference documents
+
+The user has attached documents from outside this chat as context. They are not part of this chat and you cannot change them; read them with read_reference when they bear on the question, and say which one you used.
+
+${lines.join('\n')}`
+}
+
+function systemPromptFor(
+  instructions: string | undefined,
+  group: boolean,
+  web: boolean,
+  refs: { label: string; origin: string; available: boolean }[] = []
+): string {
   const parts = [SYSTEM_PROMPT]
   if (web) parts.push(WEB_NOTE)
   if (group) parts.push(GROUP_NOTE)
+  if (refs.length) parts.push(referenceNote(refs))
   const extra = instructions?.trim()
   if (extra) parts.push(`## Topic instructions\n\nThe user has placed this chat in a topic with the following standing instructions. Follow them in every reply:\n\n${extra}`)
   return parts.join('\n\n')
@@ -80,6 +99,42 @@ function artifactServer(bridge: ArtifactBridge, onWritten: (name: string) => voi
   })
 }
 
+/**
+ * Reference documents are addressed by label only. The bridge resolves a label against the
+ * chat's stored list, so no path the model invents can reach the filesystem through here.
+ */
+function referenceServer(bridge: ReferenceBridge) {
+  return createSdkMcpServer({
+    name: 'references',
+    version: '1.0.0',
+    alwaysLoad: true,
+    tools: [
+      tool(
+        'list_references',
+        'List the reference documents attached to this chat: documents from other chats or from the user\'s computer that this chat can read but does not own.',
+        {},
+        async () => {
+          const items = bridge.list()
+          const text = items.length
+            ? items.map((r) => `- ${r.label} (${r.origin})${r.available ? '' : ' — currently unavailable'}`).join('\n')
+            : 'No reference documents attached.'
+          return { content: [{ type: 'text', text }] }
+        }
+      ),
+      tool(
+        'read_reference',
+        'Read the full current content of one reference document by its name, as shown by list_references.',
+        { name: z.string().describe('The reference name, e.g. summary.md') },
+        async ({ name }) => {
+          const result = bridge.read(name)
+          if (!result.ok) return { content: [{ type: 'text', text: result.error }], isError: true }
+          return { content: [{ type: 'text', text: result.text }] }
+        }
+      )
+    ]
+  })
+}
+
 function transcript(history: Message[], selfName: string | undefined): string {
   return history
     .filter((m) => m.status === 'complete' && (m.content.trim() || m.meta.images?.length))
@@ -89,6 +144,57 @@ function transcript(history: Message[], selfName: string | undefined): string {
       return `### ${m.role === 'user' ? 'User' : 'Assistant'}\n${attributed(author, m.content)}${imgs}`
     })
     .join('\n\n')
+}
+
+/** Which of the CLI's internal model slots each model we offer belongs to. */
+const SLOT: Record<ModelId, keyof BackendModelMap> = {
+  'claude-fable-5-1': 'fable',
+  'claude-opus-5': 'opus',
+  'claude-sonnet-5': 'sonnet',
+  'claude-haiku-4-5': 'haiku'
+}
+
+/**
+ * The model name to put on the request. Every request we make names a concrete model, so the
+ * CLI's own alias remapping never applies to it - with a custom backend the tier the user picked
+ * has to be translated here.
+ */
+function modelName(model: ModelId, backend: BackendSettings | null): string {
+  const mapped = backend?.enabled ? backend.models[SLOT[model]].trim() : ''
+  return mapped || model
+}
+
+/**
+ * Environment for the CLI subprocess, and only when a custom backend is switched on: otherwise
+ * the CLI keeps using the login the person already has, which is the reason the app drives their
+ * install rather than bundling one. The ANTHROPIC_DEFAULT_*_MODEL vars are for the CLI's own
+ * background calls, which ask for a tier by alias instead of naming a model, so they would
+ * otherwise reach for a model the endpoint does not serve.
+ */
+function backendEnv(backend: BackendSettings | null): Record<string, string | undefined> | undefined {
+  if (!backend?.enabled) return undefined
+  const env: Record<string, string | undefined> = { ...process.env }
+  const set = (key: string, value: string) => {
+    if (value.trim()) env[key] = value.trim()
+  }
+  set('ANTHROPIC_BASE_URL', backend.baseUrl)
+  set('ANTHROPIC_API_KEY', backend.apiKey)
+  set('ANTHROPIC_AUTH_TOKEN', backend.authToken)
+  set('ANTHROPIC_DEFAULT_OPUS_MODEL', backend.models.opus)
+  set('ANTHROPIC_DEFAULT_SONNET_MODEL', backend.models.sonnet)
+  set('ANTHROPIC_DEFAULT_HAIKU_MODEL', backend.models.haiku)
+  set('ANTHROPIC_DEFAULT_FABLE_MODEL', backend.models.fable)
+  // The background slot answered to this name before the per-tier vars existed.
+  set('ANTHROPIC_SMALL_FAST_MODEL', backend.models.haiku)
+  // Keeps the CLI from calling Anthropic for anything that is not part of answering, which a
+  // custom endpoint cannot serve and which would otherwise still leave the machine.
+  if (backend.disableNonessentialTraffic) env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+  // Both trim Anthropic-only shapes out of the request that a compatible endpoint has no reason
+  // to understand: the first drops three beta opt-ins and the context_management field, the
+  // second drops `thinking`.
+  if (backend.disableExperimentalBetas) env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = '1'
+  if (backend.disableThinking) env.CLAUDE_CODE_DISABLE_THINKING = '1'
+  return env
 }
 
 type Prompt = string | AsyncIterable<SDKUserMessage>
@@ -185,25 +291,36 @@ async function run(prompt: Prompt, options: Options, events: Partial<TurnEvents>
 export class ClaudeAgentProvider implements ChatProvider {
   readonly id = 'claude-agent-sdk'
 
-  /** `executable` resolves the installed Claude Code CLI (src/main/ai/claude-cli.ts); the app bundles none. */
-  constructor(private readonly executable: () => Promise<string>) {}
+  /**
+   * `executable` resolves the installed Claude Code CLI (src/main/ai/claude-cli.ts); the app
+   * bundles none. `backend` is read per turn so a settings change takes effect on the next reply.
+   */
+  constructor(
+    private readonly executable: () => Promise<string>,
+    private readonly backend: () => BackendSettings | null = () => null
+  ) {}
 
   async runTurn(input: TurnInput, events: TurnEvents): Promise<TurnResult> {
     const server = artifactServer(input.artifacts, events.onArtifactWritten)
+    // Only chats that actually reference something pay for the extra tool definitions.
+    const refs = input.references.list()
+    const backend = this.backend()
     const base: Options = {
       pathToClaudeCodeExecutable: await this.executable(),
       cwd: input.cwd,
-      model: input.model,
-      systemPrompt: { type: 'custom', prompt: systemPromptFor(input.instructions, !!input.author, !!input.webAccess) },
+      model: modelName(input.model, backend),
+      env: backendEnv(backend),
+      systemPrompt: { type: 'custom', prompt: systemPromptFor(input.instructions, !!input.author, !!input.webAccess, refs) },
       settingSources: [],
-      // Only our MCP server: without this the CLI also loads the user's claude.ai connectors.
+      // Only our MCP servers: without this the CLI also loads the user's claude.ai connectors.
       strictMcpConfig: true,
       tools: input.webAccess ? ['WebSearch', 'WebFetch'] : [],
-      mcpServers: { artifacts: server },
+      mcpServers: { artifacts: server, ...(refs.length ? { references: referenceServer(input.references) } : {}) },
       allowedTools: [
         'mcp__artifacts__list_artifacts',
         'mcp__artifacts__read_artifact',
         'mcp__artifacts__write_artifact',
+        ...(refs.length ? ['mcp__references__list_references', 'mcp__references__read_reference'] : []),
         ...(input.webAccess ? ['WebSearch', 'WebFetch'] : [])
       ],
       permissionMode: 'dontAsk',
@@ -229,11 +346,13 @@ export class ClaudeAgentProvider implements ChatProvider {
   }
 
   async complete(input: CompletionInput): Promise<string> {
+    const backend = this.backend()
     const out = await run(
       input.prompt,
       {
         pathToClaudeCodeExecutable: await this.executable(),
-        model: input.model,
+        model: modelName(input.model, backend),
+        env: backendEnv(backend),
         systemPrompt: { type: 'custom', prompt: input.system },
         settingSources: [],
         strictMcpConfig: true,

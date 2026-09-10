@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, Download, LogIn, LogOut, RefreshCw, Users } from 'lucide-react'
 import { PrincipalPicker } from './ShareDialog'
 import { AdminPanel } from './AdminPanel'
-import type { ClaudeCliInfo, SearchServerState } from '@ai-chat-tool/protocol'
+import type { BackendModelMap, BackendProbe, ClaudeCliInfo, PublishCheck, SearchServerState } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
 import { describeKey } from '../lib/keys'
@@ -111,6 +111,8 @@ export function SettingsPage() {
           {cli?.problem && <Note tone={cli.path ? 'info' : 'error'}>{cli.problem}</Note>}
         </section>
 
+        <BackendSection />
+
         <section className="mb-10 max-w-[640px]">
           <h2 className="mb-1 text-base font-semibold">Reading mode</h2>
           <p className="mb-5 text-xs text-muted">The distraction-free view of a chat or artifact. Esc always leaves it.</p>
@@ -118,6 +120,8 @@ export function SettingsPage() {
             <KeyCapture value={settings.reading.toggleKey} onChange={(toggleKey) => void updateSettings({ reading: { toggleKey } })} />
           </Row>
         </section>
+
+        <PublishSection />
 
         <section className="mb-10 max-w-[640px]">
           <h2 className="mb-1 text-base font-semibold">Collaboration server</h2>
@@ -331,6 +335,301 @@ export function SettingsPage() {
         </section>
       </div>
     </main>
+  )
+}
+
+const SLOTS: { key: keyof BackendModelMap; label: string; hint: string }[] = [
+  { key: 'opus', label: 'Opus slot', hint: 'Used by the Opus 5 choice in a chat.' },
+  { key: 'sonnet', label: 'Sonnet slot', hint: 'Used by the Sonnet 5 choice in a chat.' },
+  { key: 'haiku', label: 'Haiku slot', hint: 'Used by the Haiku choice and by background work: chat titles, and the CLI\'s own page summarisation.' },
+  { key: 'fable', label: 'Fable slot', hint: 'A fourth slot recent CLI versions added. Fill it in too if your endpoint serves one model.' }
+]
+
+/** Verified against CLI 2.1.265 by diffing the outgoing request with each variable set. */
+const COMPAT: { key: 'disableNonessentialTraffic' | 'disableExperimentalBetas' | 'disableThinking'; label: string; hint: string }[] = [
+  {
+    key: 'disableNonessentialTraffic',
+    label: 'Suppress non-essential traffic',
+    hint: 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1. Stops the calls to Anthropic that are not part of answering — telemetry, error reporting, the update check — which a custom endpoint cannot serve anyway.'
+  },
+  {
+    key: 'disableExperimentalBetas',
+    label: 'Drop experimental betas',
+    hint: 'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1. Removes three beta opt-ins (thinking token count, context management, prompt-caching scope) and the context_management field from the request body.'
+  },
+  {
+    key: 'disableThinking',
+    label: 'Drop the thinking field',
+    hint: 'CLAUDE_CODE_DISABLE_THINKING=1. Stops sending thinking: adaptive, which is an Anthropic-model feature a compatible endpoint is unlikely to accept.'
+  }
+]
+
+/**
+ * Runs replies against a compatible endpoint instead of Anthropic's API. Every slot needs a name
+ * the endpoint serves, not just the one the chat picker shows: the CLI reaches for the other tiers
+ * by itself for background work.
+ */
+function BackendSection() {
+  const settings = useStore((s) => s.settings)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const backend = settings?.assistant.backend
+  const [draft, setDraft] = useState(backend)
+  const [probe, setProbe] = useState<BackendProbe | null>(null)
+  const [probing, setProbing] = useState(false)
+
+  useEffect(() => setDraft(backend), [backend])
+
+  const savedUrl = backend?.baseUrl ?? ''
+  const ask = useCallback(async () => {
+    setProbing(true)
+    try {
+      setProbe(await window.api.app.backendModels())
+    } finally {
+      setProbing(false)
+    }
+  }, [])
+
+  // Ask once when there is somewhere to ask, and again whenever the saved URL changes.
+  useEffect(() => {
+    setProbe(null)
+    if (savedUrl.trim()) void ask()
+  }, [savedUrl, ask])
+
+  if (!settings || !backend || !draft) return null
+
+  const commit = (patch: Parameters<typeof updateSettings>[0]) => void updateSettings(patch)
+  const field = (key: 'baseUrl' | 'apiKey' | 'authToken', placeholder: string, type = 'text') => (
+    <input
+      type={type}
+      value={draft[key]}
+      onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+      onBlur={() => draft[key].trim() !== backend[key] && commit({ assistant: { backend: { [key]: draft[key].trim() } } })}
+      placeholder={placeholder}
+      spellCheck={false}
+      className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+    />
+  )
+
+  const blanks = SLOTS.filter((slot) => !draft.models[slot.key].trim())
+  const offCompat = COMPAT.filter((c) => !draft[c.key])
+  const unserved =
+    probe?.ok && probe.models.length
+      ? SLOTS.filter((slot) => {
+          const v = draft.models[slot.key].trim()
+          return v && !probe.models.includes(v)
+        })
+      : []
+
+  return (
+    <section className="mb-10 max-w-[640px]">
+      <h2 className="mb-1 text-base font-semibold">Model backend</h2>
+      <p className="mb-5 text-xs text-muted">
+        By default replies run through Anthropic&apos;s API using the Claude Code login on this machine. Point this at a
+        compatible endpoint instead — a local vLLM server, a gateway, a proxy — and every reply, chat title and summary
+        goes there.
+      </p>
+      <Row
+        label="Use a custom endpoint"
+        hint="While this is off nothing below is applied, and the CLI keeps using its own sign-in."
+      >
+        <Toggle checked={backend.enabled} onChange={(enabled) => commit({ assistant: { backend: { enabled } } })} />
+      </Row>
+
+      {backend.enabled && (
+        <>
+          <Row label="Base URL" hint="Origin only, no /v1 suffix. Sent as ANTHROPIC_BASE_URL.">
+            {field('baseUrl', 'http://localhost:8000')}
+          </Row>
+          <Row label="API key" hint="Sent as ANTHROPIC_API_KEY, and it overrides the Claude Code login. Local servers usually accept any non-empty value.">
+            {field('apiKey', 'dummy', 'password')}
+          </Row>
+          <Row label="Auth token" hint="Optional. Sent as ANTHROPIC_AUTH_TOKEN for gateways that want a bearer credential instead of a key.">
+            {field('authToken', 'Not set', 'password')}
+          </Row>
+
+          <div className="mt-6 mb-1 text-sm font-medium">Compatibility</div>
+          <p className="mb-1 text-xs text-muted">
+            All three belong on with a custom endpoint, and they are on by default. Each one keeps something out of the
+            request that only Anthropic serves — turn one off only if your endpoint wants it back.
+          </p>
+          {COMPAT.map((c) => (
+            <Row key={c.key} label={c.label} hint={c.hint}>
+              <Toggle checked={backend[c.key]} onChange={(v) => commit({ assistant: { backend: { [c.key]: v } } })} />
+            </Row>
+          ))}
+          {offCompat.length > 0 && (
+            <Note tone="error">
+              <div className="flex items-start justify-between gap-3">
+                <span>
+                  {offCompat.map((c) => c.label).join(', ')} {offCompat.length === 1 ? 'is' : 'are'} off. That is not the
+                  recommended setting for a custom endpoint.
+                </span>
+                <button
+                  onClick={() => commit({ assistant: { backend: { disableNonessentialTraffic: true, disableExperimentalBetas: true, disableThinking: true } } })}
+                  className="shrink-0 rounded-md border border-red-200 bg-white px-2 py-0.5 text-[11px] hover:border-accent hover:text-accent"
+                >
+                  Restore recommended
+                </button>
+              </div>
+            </Note>
+          )}
+
+          <Row
+            label="Available models"
+            hint={
+              probing
+                ? 'Asking the endpoint…'
+                : probe
+                  ? probe.ok
+                    ? `${probe.models.length} model${probe.models.length === 1 ? '' : 's'} from ${probe.url}`
+                    : `Could not list models from ${probe.url || 'the endpoint'}`
+                  : 'Set a base URL and the endpoint will be asked what it serves.'
+            }
+          >
+            <button
+              onClick={() => void ask()}
+              disabled={probing || !backend.baseUrl.trim()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent disabled:opacity-40"
+            >
+              <RefreshCw size={14} className={cx(probing && 'animate-spin')} /> {probing ? 'Checking…' : 'Refresh'}
+            </button>
+          </Row>
+          {probe && !probe.ok && !probing && <Note tone="error">{probe.error}</Note>}
+          {probe?.ok && (
+            <div className="my-2 flex flex-wrap items-center gap-1.5">
+              {probe.models.map((m) => (
+                <span key={m} className="rounded-md border border-line bg-paper px-2 py-0.5 font-mono text-[11px] text-muted">
+                  {m}
+                </span>
+              ))}
+              <button
+                onClick={() => commit({ assistant: { backend: { models: { opus: probe.models[0], sonnet: probe.models[0], haiku: probe.models[0], fable: probe.models[0] } } } })}
+                className="rounded-md border border-line bg-paper px-2 py-0.5 text-[11px] hover:border-accent hover:text-accent"
+              >
+                Use {probe.models[0]} for all slots
+              </button>
+            </div>
+          )}
+
+          <div className="mt-6 mb-1 text-sm font-medium">Model names</div>
+          <p className="mb-1 text-xs text-muted">
+            What to send for each slot the CLI knows. A blank slot keeps that tier&apos;s real Anthropic name, which an
+            endpoint that does not serve it will reject — so if you have one model, put it in all four.
+          </p>
+          {SLOTS.map((slot) => (
+            <Row key={slot.key} label={slot.label} hint={slot.hint}>
+              {probe?.ok && probe.models.length ? (
+                <select
+                  value={draft.models[slot.key]}
+                  onChange={(e) => commit({ assistant: { backend: { models: { [slot.key]: e.target.value } } } })}
+                  className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+                >
+                  <option value="">Anthropic default</option>
+                  {probe.models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                  {/* A name saved earlier that the endpoint no longer lists must stay selectable, not vanish. */}
+                  {draft.models[slot.key].trim() && !probe.models.includes(draft.models[slot.key].trim()) && (
+                    <option value={draft.models[slot.key].trim()}>{draft.models[slot.key].trim()} (not listed)</option>
+                  )}
+                </select>
+              ) : (
+                <input
+                  value={draft.models[slot.key]}
+                  onChange={(e) => setDraft({ ...draft, models: { ...draft.models, [slot.key]: e.target.value } })}
+                  onBlur={() =>
+                    draft.models[slot.key].trim() !== backend.models[slot.key] &&
+                    commit({ assistant: { backend: { models: { [slot.key]: draft.models[slot.key].trim() } } } })
+                  }
+                  placeholder="Anthropic default"
+                  spellCheck={false}
+                  className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+                />
+              )}
+            </Row>
+          ))}
+          {!draft.baseUrl.trim() && <Note tone="error">Set a base URL, or turn this off — with none set, requests still go to Anthropic.</Note>}
+          {blanks.length > 0 && blanks.length < SLOTS.length && (
+            <Note tone="info">
+              {blanks.map((b) => b.label.replace(' slot', '')).join(', ')} still send Anthropic&apos;s model names. Background work can
+              land on the Haiku slot, so leaving that one blank breaks chat titles even when replies work.
+            </Note>
+          )}
+          {unserved.length > 0 && (
+            <Note tone="error">
+              {unserved.map((u) => `${u.label.replace(' slot', '')} (${draft.models[u.key].trim()})`).join(', ')} — the endpoint
+              did not list {unserved.length === 1 ? 'this model' : 'these models'}, so those requests will fail.
+            </Note>
+          )}
+          <Note tone="info">
+            The key is stored in plain text in settings.json alongside the rest of your settings.
+          </Note>
+        </>
+      )}
+    </section>
+  )
+}
+
+/** Where artifacts can be pushed. Outline for now; OneDrive joins it once its sign-in exists. */
+function PublishSection() {
+  const settings = useStore((s) => s.settings)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const [url, setUrl] = useState(settings?.publish.outline.url ?? '')
+  const [token, setToken] = useState(settings?.publish.outline.token ?? '')
+  const [check, setCheck] = useState<PublishCheck | 'checking' | null>(null)
+
+  useEffect(() => setUrl(settings?.publish.outline.url ?? ''), [settings?.publish.outline.url])
+  useEffect(() => setToken(settings?.publish.outline.token ?? ''), [settings?.publish.outline.token])
+  if (!settings) return null
+  const outline = settings.publish.outline
+
+  async function commitOutline(patch: Partial<typeof outline>) {
+    setCheck(null)
+    await updateSettings({ publish: { outline: patch } })
+  }
+
+  async function runCheck() {
+    setCheck('checking')
+    setCheck(await window.api.publish.check('outline'))
+  }
+
+  return (
+    <section className="mb-10 max-w-[640px]">
+      <h2 className="mb-1 text-base font-semibold">Publishing</h2>
+      <p className="mb-5 text-xs text-muted">
+        Push an artifact to a wiki or a drive from the artifact panel. The app remembers where each one went, so later pushes update the same page.
+      </p>
+      <Row label="Outline URL" hint="The address of your Outline workspace, for example https://team.getoutline.com.">
+        <input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onBlur={() => url.trim() !== outline.url && void commitOutline({ url: url.trim() })}
+          placeholder="https://…"
+          className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+        />
+      </Row>
+      <Row label="Outline API token" hint="A personal token from Outline's Settings → API. Stored on this computer only.">
+        <input
+          type="password"
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          onBlur={() => token.trim() !== outline.token && void commitOutline({ token: token.trim() })}
+          placeholder="ol_api_…"
+          className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+        />
+      </Row>
+      <Row label="Connection" hint={check === 'checking' ? 'Checking…' : check?.ok ? `Signed in as ${check.account}` : check ? check.error : 'Try the URL and token.'}>
+        <button
+          onClick={() => void runCheck()}
+          disabled={!outline.url || !outline.token || check === 'checking'}
+          className="rounded-md border border-line px-3 py-1 text-xs hover:border-accent hover:text-accent disabled:opacity-40"
+        >
+          Check
+        </button>
+      </Row>
+    </section>
   )
 }
 

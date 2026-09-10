@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Settings, SettingsPatch } from '@ai-chat-tool/protocol'
+import type { AssistantSettings, AssistantSettingsPatch, PublishSettings, PublishSettingsPatch, Settings, SettingsPatch } from '@ai-chat-tool/protocol'
 import { dataRoot } from './storage/paths'
 
 function defaults(): Settings {
@@ -20,10 +20,42 @@ function defaults(): Settings {
     },
     assistant: {
       webAccess: true,
-      claudePath: ''
+      claudePath: '',
+      backend: {
+        enabled: false,
+        baseUrl: '',
+        apiKey: '',
+        authToken: '',
+        models: { opus: '', sonnet: '', haiku: '', fable: '' },
+        disableNonessentialTraffic: true,
+        disableExperimentalBetas: true,
+        disableThinking: true
+      }
     },
     reading: {
       toggleKey: ''
+    },
+    publish: {
+      outline: { url: '', token: '' }
+    }
+  }
+}
+
+/** One nested object per provider, each merged field by field. */
+function mergePublish(current: PublishSettings, patch: PublishSettingsPatch | undefined): PublishSettings {
+  return { outline: { ...current.outline, ...(patch?.outline ?? {}) } }
+}
+
+/** `backend` and its model map are nested, so a patch has to merge into them rather than replace them. */
+function mergeAssistant(current: AssistantSettings, patch: AssistantSettingsPatch | undefined): AssistantSettings {
+  const { backend, ...rest } = patch ?? {}
+  return {
+    ...current,
+    ...rest,
+    backend: {
+      ...current.backend,
+      ...(backend ?? {}),
+      models: { ...current.backend.models, ...(backend?.models ?? {}) }
     }
   }
 }
@@ -43,8 +75,9 @@ export class SettingsStore {
         this.value = {
           search: { ...this.value.search, ...(stored.search ?? {}) },
           server: { url, clientId, defaultShareWith: Array.isArray(defaultShareWith) ? defaultShareWith : [], askBeforeShare: !!askBeforeShare },
-          assistant: { ...this.value.assistant, ...(stored.assistant ?? {}) },
-          reading: { ...this.value.reading, ...(stored.reading ?? {}) }
+          assistant: mergeAssistant(this.value.assistant, stored.assistant),
+          reading: { ...this.value.reading, ...(stored.reading ?? {}) },
+          publish: mergePublish(this.value.publish, stored.publish)
         }
       } catch {
         // Corrupt settings file: fall back to defaults and overwrite on next save.
@@ -61,8 +94,9 @@ export class SettingsStore {
     this.value = {
       search: { ...this.value.search, ...(patch.search ?? {}) },
       server: { ...this.value.server, ...(patch.server ?? {}) },
-      assistant: { ...this.value.assistant, ...(patch.assistant ?? {}) },
-      reading: { ...this.value.reading, ...(patch.reading ?? {}) }
+      assistant: mergeAssistant(this.value.assistant, patch.assistant),
+      reading: { ...this.value.reading, ...(patch.reading ?? {}) },
+      publish: mergePublish(this.value.publish, patch.publish)
     }
     this.save()
     return this.get()

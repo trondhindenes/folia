@@ -10,6 +10,11 @@ export const COMMANDS: SlashCommand[] = [
     name: 'claude-import',
     argHint: '<name>',
     description: 'Import a session from the Claude Code session catalog as a new chat'
+  },
+  {
+    name: 'attach',
+    argHint: '',
+    description: "Add a document this chat can read: another chat's artifact, or a file on this computer"
   }
 ]
 

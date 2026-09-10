@@ -83,7 +83,45 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL,
     UNIQUE (chat_id, target_kind, target_id, line)
   );
+  `,
   `
+  -- Documents a chat can read but does not own. source_chat_id deliberately carries no
+  -- foreign key: when the source chat goes away the reference stays and reports itself
+  -- unavailable, rather than silently disappearing from the chat's context.
+  CREATE TABLE IF NOT EXISTS chat_refs (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    source_chat_id TEXT,
+    name TEXT,
+    path TEXT,
+    label TEXT NOT NULL,
+    ref_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (chat_id, ref_key)
+  );
+  CREATE INDEX IF NOT EXISTS chat_refs_chat_idx ON chat_refs(chat_id);
+  `,
+  `
+  -- Where an artifact has been pushed (an Outline page, a OneDrive file). Local only: the
+  -- destination and the credentials behind it are the user's, not the chat's. Keyed by artifact
+  -- name because that is how artifacts are addressed everywhere else.
+  CREATE TABLE IF NOT EXISTS artifact_links (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    artifact_name TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    remote_id TEXT NOT NULL,
+    remote_url TEXT NOT NULL,
+    target_label TEXT NOT NULL,
+    pushed_hash TEXT NOT NULL,
+    pushed_at TEXT NOT NULL,
+    remote_version TEXT NOT NULL DEFAULT '',
+    UNIQUE (chat_id, artifact_name, provider, remote_id)
+  );
+  CREATE INDEX IF NOT EXISTS artifact_links_chat_idx ON artifact_links(chat_id);
+  `,
+  `ALTER TABLE artifact_links ADD COLUMN remote_title TEXT NOT NULL DEFAULT '';`
 ]
 
 export function openDb(): Db {

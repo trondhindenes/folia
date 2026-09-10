@@ -2,9 +2,10 @@ import { app, BrowserWindow, clipboard, Menu, net, protocol, shell } from 'elect
 import { existsSync, renameSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { registerIpc } from './ipc'
+import { registerIpc, type IpcHandle } from './ipc'
 import { attachmentsDir } from './storage/paths'
 import { openDb } from './db'
+import { interruptStreaming } from './repos/messages'
 import { SettingsStore } from './settings'
 import { SearchService } from './search/service'
 import { SyncService } from './sync/service'
@@ -34,6 +35,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'attachment', privileges: { stan
 let win: BrowserWindow | null = null
 let search: SearchService | null = null
 let sync: SyncService | null = null
+let ipc: IpcHandle | null = null
 let quitting = false
 
 /** http(s) or mailto, and not the dev server that hosts the renderer itself. */
@@ -104,9 +106,13 @@ app.whenReady().then(() => {
 
   const settings = new SettingsStore()
   const db = openDb()
+  // A crash or a force-quit can leave a reply marked 'streaming' with no turn behind it; that
+  // chat would look busy forever. Nothing can be resumed, so end them before the UI loads.
+  const stuck = interruptStreaming(db)
+  if (stuck.length) console.log(`[app] ended ${stuck.length} reply(s) left streaming by a previous run`)
   search = new SearchService(db, settings, (status) => win?.webContents.send('search:status', { status }))
   sync = new SyncService(db, settings, search, (event, payload) => win?.webContents.send(event, payload))
-  registerIpc({ getWindow: () => win, settings, search, sync })
+  ipc = registerIpc({ getWindow: () => win, settings, search, sync })
   sync.apply()
   createWindow()
   // Typesense starts in the background; the UI follows along via search:status events.
@@ -117,8 +123,10 @@ app.on('will-quit', (e) => {
   if (quitting || !search) return
   quitting = true
   e.preventDefault()
-  sync?.stop()
-  void search.stop().finally(() => app.quit())
+  // End the in-flight turns first: telling viewers the reply was interrupted needs the sync
+  // client, so it closes only once that is done. Quit when search has stopped too.
+  const turns = (ipc?.shutdown() ?? Promise.resolve()).then(() => sync?.stop())
+  void Promise.all([turns, search.stop()]).finally(() => app.quit())
 })
 
 // Quit when the last window closes, also on macOS. This is a single-window

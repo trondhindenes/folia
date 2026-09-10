@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowDown, FileText, Globe, Loader2, Search } from 'lucide-react'
-import type { Message } from '@ai-chat-tool/protocol'
+import { AlertCircle, ArrowDown, FileText, Globe, Loader2, RotateCcw, Search, X } from 'lucide-react'
+import type { Message, QueuedPrompt } from '@ai-chat-tool/protocol'
+import { cx } from '../lib/format'
 import { Markdown } from './Markdown'
 import { MessageImages } from './MessageImages'
 import { useStore } from '../store'
 
-export function MessageList({ messages }: { messages: Message[] }) {
+export function MessageList({ messages, queued }: { messages: Message[]; queued: QueuedPrompt[] }) {
   const openArtifact = useStore((s) => s.openArtifact)
+  const retryMessage = useStore((s) => s.retryMessage)
+  const dequeuePrompt = useStore((s) => s.dequeuePrompt)
   const activity = useStore((s) => s.activity)
   const scroller = useRef<HTMLDivElement>(null)
   // Follow the stream only while the reader is at the bottom. Scrolling up
@@ -15,6 +18,14 @@ export function MessageList({ messages }: { messages: Message[] }) {
   const [detached, setDetached] = useState(false)
   const last = messages[messages.length - 1]
   const streaming = last?.status === 'streaming'
+  // A retry is a new turn, so it has to wait for the one in flight.
+  const busy = messages.some((m) => m.status === 'streaming' && !m.meta.remote)
+  /**
+   * A failed reply is past retrying once its prompt was sent again, or once the conversation
+   * carried on without it. `retriedAt` only exists on failures retried by this version, so the
+   * position check is also what keeps older ones from offering a second click.
+   */
+  const spent = (m: Message) => !!m.meta.retriedAt || m.id !== last?.id
   const chatId = last?.chatId
 
   function scrollToBottom() {
@@ -32,11 +43,11 @@ export function MessageList({ messages }: { messages: Message[] }) {
     setDetached(!atBottom)
   }
 
-  // Switching chats or sending a message always lands at the bottom.
+  // Switching chats, or sending a message that runs or queues, always lands at the bottom.
   useEffect(() => {
     stick.current = true
     scrollToBottom()
-  }, [chatId, messages.length])
+  }, [chatId, messages.length, queued.length])
 
   // Streaming content: only follow if still attached.
   useEffect(() => {
@@ -106,9 +117,37 @@ export function MessageList({ messages }: { messages: Message[] }) {
                   </div>
                 )}
                 {m.status === 'error' && (
-                  <div className="mt-2 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  // A failure is only worth retrying while it is the end of the chat. Once it has
+                  // been retried, or anything follows it, the notice fades to a spent grey: sending
+                  // that prompt again would drop it out of context at the bottom of the transcript.
+                  <div
+                    className={cx(
+                      'mt-2 flex items-start gap-2 rounded-md border px-3 py-2 text-xs',
+                      spent(m) ? 'border-line bg-panel text-muted' : 'border-red-200 bg-red-50 text-red-700'
+                    )}
+                  >
                     <AlertCircle size={14} className="mt-0.5 shrink-0" />
-                    <span>{m.error}</span>
+                    <span className="flex-1">{m.error}</span>
+                    {!m.meta.remote && (
+                      <button
+                        onClick={() => void retryMessage(m.id)}
+                        disabled={busy || spent(m)}
+                        className={cx(
+                          '-my-0.5 flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 font-medium disabled:pointer-events-none disabled:opacity-50',
+                          spent(m) ? 'border-line bg-paper text-muted' : 'border-red-200 bg-white text-red-700 hover:bg-red-100'
+                        )}
+                        title={
+                          m.meta.retriedAt
+                            ? 'Already sent again'
+                            : spent(m)
+                              ? 'The chat has moved on since this failure'
+                              : 'Send the same prompt again'
+                        }
+                      >
+                        <RotateCcw size={12} />
+                        {m.meta.retriedAt ? 'Retried' : 'Retry'}
+                      </button>
+                    )}
                   </div>
                 )}
                 {m.meta.artifacts && m.meta.artifacts.length > 0 && (
@@ -126,6 +165,25 @@ export function MessageList({ messages }: { messages: Message[] }) {
                 )}
               </div>
             )}
+          </div>
+        ))}
+        {queued.map((q) => (
+          <div key={q.id} className="flex justify-end">
+            <div className="max-w-[80%]">
+              <div className="group relative whitespace-pre-wrap rounded-2xl rounded-br-md bg-ink/45 px-4 py-2.5 text-[14px] leading-relaxed text-white">
+                {q.text}
+                <button
+                  onClick={() => void dequeuePrompt(q.chatId, q.id)}
+                  className="absolute -left-7 top-1/2 hidden -translate-y-1/2 rounded-full p-1 text-muted hover:text-ink group-hover:block"
+                  title="Remove from the queue"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="mt-1 text-right text-[11px] text-muted">
+                Queued{q.images > 0 && ` · ${q.images} image${q.images > 1 ? 's' : ''}`}
+              </div>
+            </div>
           </div>
         ))}
       </div>

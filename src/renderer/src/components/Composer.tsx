@@ -4,7 +4,7 @@ import type { ClaudeSessionInfo, ImageAttachment } from '@ai-chat-tool/protocol'
 import { dataUrl, isImageFile, MAX_IMAGES_PER_MESSAGE, prepareImage } from '../lib/images'
 import { parseCommand } from '../lib/commands'
 import { CommandPopup } from './CommandPopup'
-import { useStore } from '../store'
+import { useStore, type Draft } from '../store'
 import { cx } from '../lib/format'
 
 interface Props {
@@ -13,9 +13,9 @@ interface Props {
   onCancel(): void
 }
 
+const emptyDraft: Draft = { text: '', images: [] }
+
 export function Composer({ busy, onSend, onCancel }: Props) {
-  const [text, setText] = useState('')
-  const [images, setImages] = useState<ImageAttachment[]>([])
   const [dragOver, setDragOver] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const [active, setActive] = useState(0)
@@ -23,8 +23,27 @@ export function Composer({ busy, onSend, onCancel }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const enterHandler = useRef<() => boolean>(() => false)
   const importSession = useStore((s) => s.importClaudeSession)
+  const openReferencePicker = useStore((s) => s.openReferencePicker)
+  const chatId = useStore((s) => s.selectedChatId)
   const setError = useStore((s) => s.setError)
   const [importing, setImporting] = useState(false)
+
+  // The draft lives in the store so unsent text survives leaving the chat view,
+  // and each chat keeps its own.
+  const draft = useStore((s) => (s.selectedChatId ? s.drafts[s.selectedChatId] : undefined)) ?? emptyDraft
+  const setDraft = useStore((s) => s.setDraft)
+  const { text, images } = draft
+  const editDraft = useCallback(
+    (update: (cur: Draft) => Draft) => {
+      if (chatId) setDraft(chatId, update)
+    },
+    [chatId, setDraft]
+  )
+  const setText = useCallback((value: string) => editDraft((d) => ({ ...d, text: value })), [editDraft])
+  const setImages = useCallback(
+    (update: (cur: ImageAttachment[]) => ImageAttachment[]) => editDraft((d) => ({ ...d, images: update(d.images) })),
+    [editDraft]
+  )
 
   const parsed = parseCommand(text)
 
@@ -35,13 +54,12 @@ export function Composer({ busy, onSend, onCancel }: Props) {
     el.style.height = Math.min(el.scrollHeight, 240) + 'px'
   }, [text])
 
-  useEffect(() => setActive(0), [text])
+  useEffect(() => setActive(0), [text, chatId])
 
   function submit() {
-    if (busy || (!text.trim() && images.length === 0)) return
+    if (!text.trim() && images.length === 0) return
     onSend(text, images)
-    setText('')
-    setImages([])
+    editDraft(() => emptyDraft)
   }
 
   async function addFiles(files: Iterable<File | Blob>, fallbackName = 'image') {
@@ -89,7 +107,8 @@ export function Composer({ busy, onSend, onCancel }: Props) {
   }, [])
   const onCount = useCallback((n: number) => setCount(n), [])
 
-  const canSend = !busy && (text.trim().length > 0 || images.length > 0) && !parsed
+  // Sending while a reply is streaming queues the prompt rather than refusing it.
+  const canSend = (text.trim().length > 0 || images.length > 0) && !parsed
 
   return (
     <div
@@ -109,6 +128,12 @@ export function Composer({ busy, onSend, onCancel }: Props) {
           active={active}
           onActiveChange={setActive}
           onPickCommand={(name) => {
+            // /attach takes no argument: picking it is the whole command.
+            if (name === 'attach') {
+              setText('')
+              if (chatId) openReferencePicker(chatId)
+              return
+            }
             setText(`/${name} `)
             ref.current?.focus()
           }}
@@ -189,23 +214,30 @@ export function Composer({ busy, onSend, onCancel }: Props) {
             }
           }}
           rows={1}
-          placeholder="Message… (Enter to send, Shift+Enter for newline, / for commands, paste images)"
+          placeholder={
+            busy
+              ? 'Message… (Enter to queue it behind the reply)'
+              : 'Message… (Enter to send, Shift+Enter for newline, / for commands, paste images)'
+          }
           className="scroll-thin max-h-[240px] flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed outline-none"
         />
-        {busy ? (
-          <button onClick={onCancel} className="mb-0.5 rounded-full bg-ink p-1.5 text-white" title="Stop">
+        {busy && (
+          <button
+            onClick={onCancel}
+            className="mb-0.5 rounded-full bg-ink p-1.5 text-white"
+            title="Stop the reply and drop anything queued behind it"
+          >
             <Square size={14} fill="currentColor" />
           </button>
-        ) : (
-          <button
-            onClick={submit}
-            disabled={!canSend}
-            className="mb-0.5 rounded-full bg-accent p-1.5 text-white disabled:opacity-30"
-            title="Send"
-          >
-            <ArrowUp size={16} />
-          </button>
         )}
+        <button
+          onClick={submit}
+          disabled={!canSend}
+          className="mb-0.5 rounded-full bg-accent p-1.5 text-white disabled:opacity-30"
+          title={busy ? 'Queue this message' : 'Send'}
+        >
+          <ArrowUp size={16} />
+        </button>
       </div>
     </div>
   )

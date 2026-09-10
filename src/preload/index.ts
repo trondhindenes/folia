@@ -10,16 +10,18 @@ function ns<K extends keyof Api>(name: K, methods: (keyof Api[K])[]): Api[K] {
 }
 
 const api: Api = {
-  app: ns('app', ['info', 'claudeCli']),
+  app: ns('app', ['info', 'claudeCli', 'backendModels']),
   settings: ns('settings', ['get', 'update']),
   search: ns('search', ['status', 'download', 'reindex', 'query']),
   sync: ns('sync', ['status', 'directory', 'access', 'forgetServer']),
   auth: ns('auth', ['signIn', 'cancelSignIn', 'signOut']),
   admin: ns('admin', ['users', 'updateUser', 'createInvite', 'groups', 'createGroup', 'deleteGroup', 'groupMembers', 'addGroupMember', 'removeGroupMember']),
   topics: ns('topics', ['list', 'create', 'update', 'remove']),
-  chats: ns('chats', ['list', 'get', 'create', 'update', 'remove', 'messages', 'send', 'cancel', 'summarize', 'share', 'grant', 'revoke', 'unshare']),
+  chats: ns('chats', ['list', 'get', 'create', 'update', 'remove', 'messages', 'send', 'retry', 'queue', 'dequeue', 'cancel', 'summarize', 'share', 'grant', 'revoke', 'unshare']),
   claudeSessions: ns('claudeSessions', ['list', 'import']),
   bookmarks: ns('bookmarks', ['list', 'toggle', 'clear']),
+  references: ns('references', ['list', 'addFiles', 'addArtifact', 'remove']),
+  publish: ns('publish', ['targets', 'links', 'push', 'update', 'link', 'refresh', 'unlink', 'check']),
   artifacts: ns('artifacts', ['list', 'read', 'write', 'remove', 'revealInFinder'])
 }
 

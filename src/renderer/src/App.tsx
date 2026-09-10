@@ -10,6 +10,7 @@ import { SearchOverlay } from './components/SearchOverlay'
 import { ReadingView } from './components/ReadingView'
 import { FindBar } from './components/FindBar'
 import { ShareDialog } from './components/ShareDialog'
+import { ReferencePicker } from './components/ReferencePicker'
 
 function isEditable(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
@@ -35,6 +36,8 @@ export default function App() {
   const setNotice = useStore((s) => s.setNotice)
   const shareDialog = useStore((s) => s.shareDialog)
   const openShareDialog = useStore((s) => s.openShareDialog)
+  const referencePicker = useStore((s) => s.referencePicker)
+  const openReferencePicker = useStore((s) => s.openReferencePicker)
 
   useEffect(() => {
     void init()
@@ -94,6 +97,9 @@ export default function App() {
       {findOpen && view === 'chat' && <FindBar />}
       {searchOpen && <SearchOverlay />}
       {shareDialog && <ShareDialog key={shareDialog} chatId={shareDialog} onClose={() => openShareDialog(null)} />}
+      {referencePicker && (
+        <ReferencePicker key={referencePicker} chatId={referencePicker} onClose={() => openReferencePicker(null)} />
+      )}
       {notice && !error && (
         <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-line bg-panel px-4 py-2 text-sm shadow-lg">
           <span>{notice.text}</span>

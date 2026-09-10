@@ -87,6 +87,30 @@ export function finishMessage(
   return getMessage(db, id)!
 }
 
+/**
+ * Ends replies that are still marked 'streaming'. A turn lives only in the process that started
+ * it, so one left behind by a quit or a crash can never finish: the chat would stay busy forever
+ * and refuse new prompts. Replies streamed by someone else's machine (`meta.remote`) are left
+ * alone — their turn is still running there and the completion arrives over sync.
+ */
+export function interruptStreaming(db: Db, error = 'Interrupted: the app quit before this reply finished.'): Message[] {
+  const rows = db
+    .prepare("SELECT * FROM messages WHERE status = 'streaming' AND COALESCE(json_extract(meta, '$.remote'), 0) = 0")
+    .all() as Row[]
+  if (rows.length === 0) return []
+  const update = db.prepare("UPDATE messages SET status = 'error', error = ? WHERE id = ?")
+  db.transaction(() => {
+    for (const r of rows) update.run(error, r.id)
+  })()
+  return rows.map((r) => getMessage(db, r.id)!)
+}
+
+/** Replace a message's metadata, leaving its content and status alone. */
+export function setMessageMeta(db: Db, id: string, meta: MessageMeta): Message {
+  db.prepare('UPDATE messages SET meta = ? WHERE id = ?').run(JSON.stringify(meta), id)
+  return getMessage(db, id)!
+}
+
 export interface ImportedMessage {
   role: MessageRole
   content: string

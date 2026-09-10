@@ -2,7 +2,7 @@ import type { AdminUserInfo, ChatAccess, DirectoryResponse, Grant, GroupInfo, In
 // Domain model shared between main, preload and renderer.
 // This is also the contract the future server API will expose.
 
-export type ModelId = 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5'
+export type ModelId = 'claude-fable-5-1' | 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5'
 
 export interface ModelInfo {
   id: ModelId
@@ -11,7 +11,8 @@ export interface ModelInfo {
 }
 
 export const MODELS: ModelInfo[] = [
-  { id: 'claude-opus-5', label: 'Opus 5', description: 'Most capable, best for research' },
+  { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Deepest reasoning; slower and about twice the price of Opus' },
+  { id: 'claude-opus-5', label: 'Opus 5', description: 'Very capable, best for research' },
   { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Fast and capable' },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Fastest, cheapest' }
 ]
@@ -125,6 +126,8 @@ export interface MessageMeta {
   tools?: ToolUseRecord[]
   costUsd?: number
   model?: string
+  /** When a failed reply's prompt was sent again, so it is not offered for retry twice. */
+  retriedAt?: string
 }
 
 export interface Message {
@@ -147,6 +150,29 @@ export interface Bookmark {
   target: BookmarkTarget
   /** 1-based line in the target's markdown source; the UI treats the rendered block starting there as the unit. */
   line: number
+  createdAt: string
+}
+
+/**
+ * Where a reference points. Artifact references resolve through the artifacts repo on every
+ * read, so they always see the source chat's current content rather than a snapshot.
+ */
+export type ReferenceSource = { kind: 'artifact'; chatId: string; name: string } | { kind: 'file'; path: string }
+
+/**
+ * A document a chat can read but does not own: another chat's artifact, or a file on this
+ * computer. Strictly local, never synced - a path means nothing on someone else's machine.
+ */
+export interface Reference {
+  id: string
+  chatId: string
+  source: ReferenceSource
+  /** How the assistant addresses this document, unique within the chat. */
+  label: string
+  /** One line saying where it comes from, resolved when listed: a chat title, or a path. */
+  origin: string
+  /** False when the source has since been deleted or moved. */
+  available: boolean
   createdAt: string
 }
 
@@ -190,11 +216,74 @@ export interface ServerSettings {
   askBeforeShare: boolean
 }
 
+/**
+ * The model slots the Claude Code CLI resolves internally. It asks for a tier by alias for its
+ * own background work, so an endpoint that serves one model has to answer for every slot the
+ * installed CLI knows about - `fable` is a fourth slot newer CLIs added.
+ */
+export interface BackendModelMap {
+  opus: string
+  sonnet: string
+  haiku: string
+  fable: string
+}
+
+/**
+ * An Anthropic-compatible endpoint to run replies against (vLLM, a gateway, a proxy) instead of
+ * Anthropic's API and the user's Claude Code login. Off by default: the login is the normal path,
+ * and nothing here is injected into the CLI unless `enabled` is set.
+ */
+export interface BackendSettings {
+  enabled: boolean
+  /** Origin of the compatible API, e.g. http://localhost:8000. Sent as ANTHROPIC_BASE_URL. */
+  baseUrl: string
+  /** Sent as ANTHROPIC_API_KEY. Local servers usually accept any non-empty value. */
+  apiKey: string
+  /** Optional bearer credential for gateways that want one; sent as ANTHROPIC_AUTH_TOKEN. */
+  authToken: string
+  /** What to send for each slot. A blank slot keeps that tier's real Anthropic model name. */
+  models: BackendModelMap
+  /**
+   * Sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, which stops the CLI making calls to
+   * Anthropic that are not part of answering. On by default with a custom backend, where those
+   * calls would reach a host the endpoint has nothing to do with.
+   */
+  disableNonessentialTraffic: boolean
+  /**
+   * Sets CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1. Measured against CLI 2.1.265 this drops three
+   * beta opt-ins (thinking-token-count, context-management, prompt-caching-scope) and the
+   * `context_management` field from the request body.
+   */
+  disableExperimentalBetas: boolean
+  /**
+   * Sets CLAUDE_CODE_DISABLE_THINKING=1, which drops the `thinking: {type:"adaptive"}` field from
+   * the request. Adaptive thinking is an Anthropic-model feature and a shim may reject the field.
+   */
+  disableThinking: boolean
+}
+
+/** What a custom endpoint reported when asked for its model list. */
+export interface BackendProbe {
+  ok: boolean
+  /** The URL that was asked, so the UI can say where the answer came from. */
+  url: string
+  /** Model ids the endpoint serves, in the order it gave them. */
+  models: string[]
+  status: number | null
+  error: string | null
+}
+
 export interface AssistantSettings {
   /** Let the assistant search the web and fetch pages (WebSearch / WebFetch tools). */
   webAccess: boolean
   /** Path to the Claude Code executable. Empty: found automatically (native installer location, Homebrew, PATH). */
   claudePath: string
+  backend: BackendSettings
+}
+
+/** Patches reach `backend` and its model map one field at a time, so both merge rather than replace. */
+export interface AssistantSettingsPatch extends Partial<Omit<AssistantSettings, 'backend'>> {
+  backend?: Partial<Omit<BackendSettings, 'models'>> & { models?: Partial<BackendModelMap> }
 }
 
 /** The Claude Code CLI the app drives. Not bundled: it is the one installed on the machine. */
@@ -214,18 +303,69 @@ export interface ReadingSettings {
   toggleKey: string
 }
 
+// ---- Publishing ----------------------------------------------------------
+
+export type PublishProvider = 'outline' | 'onedrive'
+
+export interface OutlineSettings {
+  /** Base URL of the Outline instance, e.g. https://team.getoutline.com. Empty: not configured. */
+  url: string
+  /** A personal API token from Outline's Settings → API. */
+  token: string
+}
+
+export interface PublishSettings {
+  outline: OutlineSettings
+}
+
+export interface PublishSettingsPatch {
+  outline?: Partial<OutlineSettings>
+}
+
+/** A place a document can be pushed to: an Outline collection, later a OneDrive folder. */
+export interface PublishTarget {
+  provider: PublishProvider
+  id: string
+  label: string
+}
+
+/**
+ * Where an artifact has been pushed. Local only, like bookmarks and references: destinations and
+ * credentials are personal, so nothing here reaches the sync server.
+ */
+export interface ArtifactLink {
+  id: string
+  chatId: string
+  artifactName: string
+  provider: PublishProvider
+  remoteId: string
+  remoteUrl: string
+  /** The collection or folder it is in, as last read from the provider. */
+  targetLabel: string
+  /** The remote document's title, as last read from the provider. */
+  remoteTitle: string
+  /** Null for a link made to an existing page that has not been pushed to yet. */
+  pushedAt: string | null
+  /** True when the artifact has changed since the last push. Computed when listed, never stored. */
+  dirty: boolean
+}
+
+export type PublishCheck = { ok: true; account: string } | { ok: false; error: string }
+
 export interface Settings {
   search: SearchSettings
   server: ServerSettings
   assistant: AssistantSettings
   reading: ReadingSettings
+  publish: PublishSettings
 }
 
 export interface SettingsPatch {
   search?: Partial<SearchSettings>
   server?: Partial<ServerSettings>
-  assistant?: Partial<AssistantSettings>
+  assistant?: AssistantSettingsPatch
   reading?: Partial<ReadingSettings>
+  publish?: PublishSettingsPatch
 }
 
 export interface SyncStatus {
@@ -319,6 +459,24 @@ export interface SendMessageInput {
   images?: ImageAttachment[]
 }
 
+/**
+ * A prompt waiting for the reply in front of it to finish. Queued prompts live in the main
+ * process only: they have not reached the model, are not part of the chat's history, and are
+ * dropped when the app quits or the running reply is stopped.
+ */
+export interface QueuedPrompt {
+  id: string
+  chatId: string
+  text: string
+  /** How many images are attached; the bytes stay in main until the turn starts. */
+  images: number
+}
+
+/** A prompt either started a turn, or went behind the reply already running in that chat. */
+export type SendResult =
+  | { status: 'started'; userMessage: Message; assistantMessage: Message }
+  | { status: 'queued'; prompt: QueuedPrompt }
+
 /** A session from the local Claude Code session catalog (~/.claude/projects). */
 export interface ClaudeSessionInfo {
   id: string
@@ -345,6 +503,8 @@ export interface Api {
     info(): Promise<AppInfo>
     /** Re-checks the installed Claude Code CLI. */
     claudeCli(): Promise<ClaudeCliInfo>
+    /** Asks the configured custom endpoint which models it serves. Works while the backend is still off. */
+    backendModels(): Promise<BackendProbe>
   }
   topics: {
     list(): Promise<Topic[]>
@@ -359,7 +519,14 @@ export interface Api {
     update(id: string, input: UpdateChatInput): Promise<Chat>
     remove(id: string): Promise<void>
     messages(chatId: string): Promise<Message[]>
-    send(input: SendMessageInput): Promise<{ userMessage: Message; assistantMessage: Message }>
+    send(input: SendMessageInput): Promise<SendResult>
+    /** Send the prompt behind a failed or interrupted reply again, as a new turn. */
+    retry(messageId: string): Promise<SendResult>
+    /** Prompts waiting behind the chat's running reply. */
+    queue(chatId: string): Promise<QueuedPrompt[]>
+    /** Drop one queued prompt before it runs. */
+    dequeue(chatId: string, id: string): Promise<void>
+    /** Stop the running reply and drop everything queued behind it. */
     cancel(chatId: string): Promise<void>
     summarize(chatId: string): Promise<Artifact>
     /** Publish a chat to the sync server and grant access to the given principals. */
@@ -419,6 +586,35 @@ export interface Api {
     toggle(chatId: string, target: BookmarkTarget, line: number): Promise<Bookmark[]>
     clear(chatId: string): Promise<void>
   }
+  /** Documents a chat can read but does not own. Local to this install, never synced. */
+  references: {
+    list(chatId: string): Promise<Reference[]>
+    /** Opens a file picker; resolves to the references added, or an empty list if cancelled. */
+    addFiles(chatId: string): Promise<Reference[]>
+    addArtifact(chatId: string, source: { chatId: string; name: string }): Promise<Reference>
+    remove(chatId: string, id: string): Promise<void>
+  }
+  publish: {
+    /** Every target the configured providers offer, e.g. Outline collections. */
+    targets(): Promise<PublishTarget[]>
+    /** Where the chat's artifacts have been pushed. */
+    links(chatId: string): Promise<ArtifactLink[]>
+    /** Push an artifact somewhere new; the link is remembered so later pushes update it. */
+    push(chatId: string, name: string, target: PublishTarget): Promise<ArtifactLink>
+    /** Push the artifact's current content to an existing link. */
+    update(linkId: string): Promise<ArtifactLink>
+    /**
+     * Attach an artifact to a page that already exists at the provider, given its URL or id.
+     * Nothing is pushed: the link starts out dirty so the next Update sends the content.
+     */
+    link(chatId: string, name: string, provider: PublishProvider, ref: string): Promise<ArtifactLink>
+    /** Re-read the remote page's title, location and URL after it was renamed or moved. */
+    refresh(linkId: string): Promise<ArtifactLink>
+    /** Forget a link. The remote document is left alone. */
+    unlink(linkId: string): Promise<void>
+    /** Try the provider's credentials and say who they belong to. */
+    check(provider: PublishProvider): Promise<PublishCheck>
+  }
   artifacts: {
     list(chatId: string): Promise<Artifact[]>
     read(chatId: string, name: string): Promise<ArtifactWithContent | null>
@@ -437,7 +633,10 @@ export interface Events {
   'chat:updated': { chat: Chat }
   /** Many chats changed at once (e.g. sharing state reset after a server change); reload the list. */
   'chats:reloaded': { chats: Chat[]; topics: Topic[] }
+  'queue:changed': { chatId: string; queued: QueuedPrompt[] }
   'artifacts:changed': { chatId: string }
+  'references:changed': { chatId: string }
+  'links:changed': { chatId: string }
   'search:status': { status: SearchStatus }
   'sync:status': { status: SyncStatus }
 }

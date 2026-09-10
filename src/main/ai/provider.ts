@@ -6,6 +6,15 @@ export interface ArtifactBridge {
   write(name: string, content: string): void
 }
 
+/**
+ * Documents the chat can read but does not own. Labels are the only handle the model gets:
+ * it can name a document from `list()`, never a path of its own choosing.
+ */
+export interface ReferenceBridge {
+  list(): { label: string; origin: string; available: boolean }[]
+  read(label: string): { ok: true; text: string } | { ok: false; error: string }
+}
+
 export interface TurnInput {
   chatId: string
   /** Working directory for the provider session (per chat). */
@@ -25,6 +34,7 @@ export interface TurnInput {
   /** Allow WebSearch and WebFetch built-in tools. */
   webAccess?: boolean
   artifacts: ArtifactBridge
+  references: ReferenceBridge
   signal: AbortSignal
 }
 

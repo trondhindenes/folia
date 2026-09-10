@@ -9,7 +9,12 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 function PrincipalIcon({ type, size = 11 }: { type: Principal['type']; size?: number }) {
   const cls = 'text-muted'
-  return type === 'group' ? <Users size={size} className={cls} /> : type === 'email' ? <Mail size={size} className={cls} /> : <User size={size} className={cls} />
+  const label = type === 'group' ? 'Group' : type === 'email' ? 'Invited by email' : 'User'
+  return (
+    <span className="flex shrink-0" title={label}>
+      {type === 'group' ? <Users size={size} className={cls} /> : type === 'email' ? <Mail size={size} className={cls} /> : <User size={size} className={cls} />}
+    </span>
+  )
 }
 
 function useEscape(onClose: () => void): void {

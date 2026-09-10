@@ -21,8 +21,10 @@ export function CommandPopup({ parsed, active, onActiveChange, onPickCommand, on
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const matchingCommands = parsed.command ? [] : COMMANDS.filter((c) => c.name.startsWith(parsed.name))
   const isImport = parsed.command?.name === 'claude-import'
+  // Commands that take an argument hand the popup over to their own picker once matched;
+  // argument-less ones stay listed so Enter runs them.
+  const matchingCommands = isImport ? [] : COMMANDS.filter((c) => c.name.startsWith(parsed.name))
 
   useEffect(() => {
     if (!isImport) return

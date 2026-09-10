@@ -46,16 +46,21 @@ else to keep an experiment separate.
 pnpm build          # production build into out/ (run it with: pnpm exec electron .)
 pnpm package        # build and package into dist/: Folia-<version>-arm64.dmg and .zip
 pnpm package:dir    # build only the unpacked dist/mac-arm64/Folia.app
+pnpm install-mac    # build, then install the app into /Applications (macOS only)
 ```
 
 Packaging is macOS arm64 only for now and the app is unsigned (`electron-builder.yml`); Windows,
 Linux, signing and auto-update are tracked in `docs/plans/packaging.md`. The packaged app does not
 bundle Claude Code either, so the machine it runs on needs `claude` installed and signed in.
 
-**Installing on macOS.** Either open the DMG and drag Folia onto the Applications folder shown
-next to it, or after `pnpm package:dir` drag `dist/mac-arm64/Folia.app` into `/Applications` in
-Finder. Because the build is unsigned, macOS treats it differently depending on where it came
-from:
+**Installing on macOS.** `pnpm install-mac` does the whole thing: it builds the unpacked bundle
+and copies it over `/Applications/Folia.app` (falling back to `~/Applications` when the first is
+not writable). Pass `--no-build` to install whatever `pnpm package:dir` last left in `dist/`. It
+refuses while Folia is running — quit it first — and it only ever replaces a bundle whose id is
+`com.hindenes.folia`, so it cannot clobber something else. By hand it is the same thing: open the
+DMG and drag Folia onto the Applications folder shown next to it, or drag
+`dist/mac-arm64/Folia.app` there in Finder. Because the build is unsigned, macOS treats it
+differently depending on where it came from:
 
 - An app you built on this machine has no quarantine flag and opens like any other app.
 - The same DMG or zip downloaded through a browser or AirDrop is quarantined, and Gatekeeper
@@ -103,8 +108,10 @@ artifact toolbar jumps to the file.
   header to start the chat inside that topic. A chat starts as "New chat" and gets a generated
   title after the first exchange, unless you have already renamed it.
 - **Rename**: click the title in the chat header, type, press Enter or click away.
-- **Model**: the dropdown in the header switches between Opus 5, Sonnet 5 and Haiku 4.5 for the
-  next turn onwards.
+- **Model**: the dropdown in the header switches between Fable 5.1, Opus 5, Sonnet 5 and Haiku
+  4.5 for the next turn onwards. New chats start on Opus 5; Fable 5.1 is the deepest reasoner but
+  runs slower and costs about twice as much per token, so pick it per chat when the problem
+  earns it.
 - **Move to a topic**: the topic dropdown in the header. "No topic" puts it in the unfiled group at
   the bottom of the sidebar.
 - **Delete**: hover a chat in the sidebar and click the trash icon. This removes the chat, its
@@ -112,6 +119,18 @@ artifact toolbar jumps to the file.
 - **Properties**: the info button under the title shows metadata such as the origin of an
   imported Claude Code session, its working directory, creation time and the chat id.
 - **Images**: paste, drop or attach up to eight images per message.
+- **Queued prompts**: you can keep typing while a reply streams. Pressing Enter parks the message
+  behind the running reply — it shows as a dimmed bubble marked "Queued" and starts on its own
+  when the reply finishes. Hover it and click the × to drop one. Stop (the square button) ends
+  the running reply *and* drops everything queued behind it. Queued prompts have not reached the
+  model yet: they are not part of the chat's history, are not visible to anyone the chat is
+  shared with, and are gone if you quit the app.
+- **Retry**: a reply that failed, or that an app quit interrupted, shows a Retry button in its
+  error box. It sends the same prompt again as a new turn, images included; the failed exchange
+  stays in the history. Retry is only offered while the failure is the last thing in the chat:
+  once it has been retried, or the conversation carries on past it, the notice fades to grey and
+  the button goes dead — resending that prompt would only drop it out of context at the bottom of
+  the transcript. Copy the text out of the prompt bubble if you want it again later.
 - **Filter**: the box at the top of the sidebar narrows the list by title or tag as you type. It
   only looks at titles and tags; use Cmd+K to search inside messages and artifacts.
 
@@ -190,6 +209,28 @@ Filters combine with AND. There is no `tag:` or `topic:` syntax in the query its
 
 Search reads the local index only; chats other people shared with you are indexed like your own
 once they have arrived.
+
+### Publishing artifacts
+
+When an artifact is ready, push it somewhere people already look. Set up a destination once in
+Settings → Publishing (Outline today: the workspace URL and a personal API token from Outline's
+Settings → API; OneDrive is next). Then in the artifact panel, the cloud button on an open
+artifact asks where it should go — an Outline collection — and creates the page: a leading `# H1`
+becomes the page title, the rest is the body.
+
+The page can also exist first: create it in Outline, then paste its URL or id into the "link to
+a page that already exists" box in the same dialog. Linking pushes nothing — the row shows
+"linked, not pushed yet" and the next **Update** sends the content, so a page you started
+filling in at the provider keeps what it has until you choose. The list of collections has a
+reload button for one you added a moment ago.
+
+Folia remembers where each artifact went, so the same artifact is never published twice by
+accident. Under the artifact a row per destination shows when it was last pushed, opens the
+remote page, and lights up **Update** as soon as the local content differs from what was
+pushed. Every push also re-reads the page's title and collection, and the row's reload icon does
+that on its own if you renamed or moved the page in Outline. One artifact can go to several
+places. The × on a row forgets the link; the remote page stays. Links are local to this computer — they are neither shared nor synced, because the
+destination and the token behind it are yours, not the chat's.
 
 ### Working with others (optional)
 

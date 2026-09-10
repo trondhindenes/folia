@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, FileText, Info, PanelRight, ScrollText, Share2, Sparkles, Users } from 'lucide-react'
-import type { Chat } from '@ai-chat-tool/protocol'
+import type { BackendModelMap, Chat, ModelId } from '@ai-chat-tool/protocol'
 import { MODELS } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { TagEditor } from './TagEditor'
@@ -19,6 +19,16 @@ export function ChatHeader({ chat }: { chat: Chat }) {
   const enterReading = useStore((s) => s.enterReading)
   const shareChat = useStore((s) => s.shareChat)
   const openShareDialog = useStore((s) => s.openShareDialog)
+  const backend = useStore((s) => s.settings?.assistant.backend)
+
+  /** With a custom endpoint the tier label alone hides which model actually answers. */
+  const SLOT: Record<ModelId, keyof BackendModelMap> = {
+    'claude-fable-5-1': 'fable',
+    'claude-opus-5': 'opus',
+    'claude-sonnet-5': 'sonnet',
+    'claude-haiku-4-5': 'haiku'
+  }
+  const mapped = (id: ModelId): string => (backend?.enabled ? backend.models[SLOT[id]].trim() : '')
   const syncStatus = useStore((s) => s.syncStatus)
   const sharing = chat.sharing
   const mine = !sharing?.ownerId || sharing.ownerId === syncStatus?.user?.id
@@ -69,6 +79,7 @@ export function ChatHeader({ chat }: { chat: Chat }) {
           {MODELS.map((m) => (
             <option key={m.id} value={m.id}>
               {m.label}
+              {mapped(m.id) && ` → ${mapped(m.id)}`}
             </option>
           ))}
         </select>

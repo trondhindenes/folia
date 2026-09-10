@@ -1,5 +1,16 @@
 import { create } from 'zustand'
-import type { Artifact, AssistantSettings, Bookmark, BookmarkTarget, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, SearchSettings, SearchStatus, ServerSettings, Settings, SettingsPatch, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
+import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_WIDTH_KEY } from './lib/layout'
+import { readWidth } from './lib/resizable'
+import type { ArtifactLink, PublishTarget, QueuedPrompt } from '@ai-chat-tool/protocol'
+import type { Artifact, AssistantSettings, Bookmark, BookmarkTarget, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, Reference, SearchSettings, SearchStatus, ServerSettings, Settings, SettingsPatch, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
+
+/** Unsent composer content for a chat, kept in memory so it survives view and chat switches. */
+export interface Draft {
+  text: string
+  images: ImageAttachment[]
+}
+
+const emptyDraft: Draft = { text: '', images: [] }
 
 interface State {
   ready: boolean
@@ -10,7 +21,20 @@ interface State {
   artifacts: Record<string, Artifact[]>
   /** Reading-mode bookmarks per chat, local only. */
   bookmarks: Record<string, Bookmark[]>
+  /** Documents each chat can read but does not own, local only. */
+  references: Record<string, Reference[]>
+  /** Where each chat's artifacts have been pushed, local only. */
+  links: Record<string, ArtifactLink[]>
+  /** Unsent composer content per chat, in memory only. */
+  drafts: Record<string, Draft>
+  /** Prompts waiting behind a running reply, per chat. Main owns them; this mirrors its events. */
+  queued: Record<string, QueuedPrompt[]>
+  /** Reference picker: null = closed, otherwise the chat id it will attach to. */
+  referencePicker: string | null
   artifactPanelOpen: boolean
+  /** Widths of the resizable chrome panes, in px; remembered per machine. */
+  sidebarWidth: number
+  artifactPanelWidth: number
   selectedArtifact: string | null
   summarizing: boolean
   error: string | null
@@ -37,6 +61,10 @@ interface State {
   selectChat(id: string | null): Promise<void>
   newChat(topicId?: string | null): Promise<void>
   sendMessage(text: string, images?: ImageAttachment[]): Promise<void>
+  /** Send the prompt behind a failed reply again. */
+  retryMessage(messageId: string): Promise<void>
+  /** Drop a prompt that is still waiting to run. */
+  dequeuePrompt(chatId: string, id: string): Promise<void>
   cancel(): Promise<void>
   updateChat(id: string, input: { title?: string; topicId?: string | null; model?: ModelId; tags?: Tag[] }): Promise<void>
   removeChat(id: string): Promise<void>
@@ -48,7 +76,26 @@ interface State {
   loadBookmarks(chatId: string): Promise<void>
   toggleBookmark(chatId: string, target: BookmarkTarget, line: number): Promise<void>
   clearBookmarks(chatId: string): Promise<void>
+  loadReferences(chatId: string): Promise<void>
+  loadLinks(chatId: string): Promise<void>
+  /** Push an artifact to a new place; errors surface through the banner. */
+  pushArtifact(chatId: string, name: string, target: PublishTarget): Promise<boolean>
+  /** Push the current content to an existing link. */
+  updateLink(link: ArtifactLink): Promise<void>
+  /** Attach an artifact to a page that already exists, by URL or id. */
+  linkArtifact(chatId: string, name: string, provider: PublishTarget['provider'], ref: string): Promise<boolean>
+  /** Re-read a page's title and location after it changed at the provider. */
+  refreshLink(link: ArtifactLink): Promise<void>
+  unlink(link: ArtifactLink): Promise<void>
+  addFileReferences(chatId: string): Promise<void>
+  addArtifactReference(chatId: string, source: { chatId: string; name: string }): Promise<void>
+  removeReference(chatId: string, id: string): Promise<void>
+  openReferencePicker(chatId: string | null): void
+  setDraft(chatId: string, update: (cur: Draft) => Draft): void
+  clearDraft(chatId: string): void
   openArtifact(name: string | null): void
+  setSidebarWidth(width: number): void
+  setArtifactPanelWidth(width: number): void
   toggleArtifactPanel(): void
   setError(msg: string | null): void
   setView(view: 'chat' | 'settings'): void
@@ -87,7 +134,14 @@ export const useStore = create<State>((set, get) => ({
   messages: {},
   artifacts: {},
   bookmarks: {},
+  references: {},
+  links: {},
+  drafts: {},
+  queued: {},
+  referencePicker: null,
   artifactPanelOpen: true,
+  sidebarWidth: readWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_DEFAULT_WIDTH),
+  artifactPanelWidth: readWidth(PANEL_WIDTH_KEY, PANEL_DEFAULT_WIDTH),
   selectedArtifact: null,
   summarizing: false,
   error: null,
@@ -143,6 +197,9 @@ export const useStore = create<State>((set, get) => ({
         return { messages: { ...s.messages, [message.chatId]: upsert(list, message) } }
       })
     })
+    window.events.on('queue:changed', ({ chatId, queued }) => {
+      set((s) => ({ queued: { ...s.queued, [chatId]: queued } }))
+    })
     window.events.on('chats:reloaded', ({ chats, topics }) => {
       set({ chats, topics })
       void window.api.settings.get().then((settings) => set({ settings }))
@@ -152,6 +209,16 @@ export const useStore = create<State>((set, get) => ({
     })
     window.events.on('artifacts:changed', ({ chatId }) => {
       void get().loadArtifacts(chatId)
+    })
+    window.events.on('references:changed', ({ chatId }) => {
+      void get().loadReferences(chatId)
+    })
+    window.events.on('links:changed', ({ chatId }) => {
+      void get().loadLinks(chatId)
+    })
+    // A rewrite of an artifact changes whether its links are current.
+    window.events.on('artifacts:changed', ({ chatId }) => {
+      void get().loadLinks(chatId)
     })
 
     if (chats[0]) await get().selectChat(chats[0].id)
@@ -164,7 +231,14 @@ export const useStore = create<State>((set, get) => ({
       const msgs = await window.api.chats.messages(id)
       set((s) => ({ messages: { ...s.messages, [id]: msgs } }))
     }
-    await Promise.all([get().loadArtifacts(id), get().loadBookmarks(id)])
+    const [, , , , queued] = await Promise.all([
+      get().loadArtifacts(id),
+      get().loadBookmarks(id),
+      get().loadReferences(id),
+      get().loadLinks(id),
+      window.api.chats.queue(id)
+    ])
+    set((s) => ({ queued: { ...s.queued, [id]: queued } }))
   },
 
   async newChat(topicId = null) {
@@ -178,6 +252,18 @@ export const useStore = create<State>((set, get) => ({
     if (!chatId || (!text.trim() && images.length === 0)) return
     try {
       await window.api.chats.send({ chatId, text, images })
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async dequeuePrompt(chatId, id) {
+    await window.api.chats.dequeue(chatId, id)
+  },
+
+  async retryMessage(messageId) {
+    try {
+      await window.api.chats.retry(messageId)
     } catch (err) {
       set({ error: (err as Error).message })
     }
@@ -197,6 +283,7 @@ export const useStore = create<State>((set, get) => ({
     await window.api.chats.remove(id)
     const chats = get().chats.filter((c) => c.id !== id)
     set({ chats })
+    get().clearDraft(id)
     if (get().selectedChatId === id) await get().selectChat(chats[0]?.id ?? null)
   },
 
@@ -253,8 +340,108 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ bookmarks: { ...s.bookmarks, [chatId]: [] } }))
   },
 
+  async loadReferences(chatId) {
+    const list = await window.api.references.list(chatId)
+    set((s) => ({ references: { ...s.references, [chatId]: list } }))
+  },
+
+  async loadLinks(chatId) {
+    const list = await window.api.publish.links(chatId)
+    set((s) => ({ links: { ...s.links, [chatId]: list } }))
+  },
+
+  async pushArtifact(chatId, name, target) {
+    try {
+      const link = await window.api.publish.push(chatId, name, target)
+      get().setNotice({ text: `Pushed ${name} to ${link.targetLabel}` })
+      return true
+    } catch (err) {
+      set({ error: (err as Error).message })
+      return false
+    }
+  },
+
+  async updateLink(link) {
+    try {
+      await window.api.publish.update(link.id)
+      get().setNotice({ text: `Updated ${link.artifactName} in ${link.targetLabel}` })
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async linkArtifact(chatId, name, provider, ref) {
+    try {
+      const link = await window.api.publish.link(chatId, name, provider, ref)
+      get().setNotice({ text: `Linked ${name} to "${link.remoteTitle}" — press Update to push the content` })
+      return true
+    } catch (err) {
+      set({ error: (err as Error).message })
+      return false
+    }
+  },
+
+  async refreshLink(link) {
+    try {
+      await window.api.publish.refresh(link.id)
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async unlink(link) {
+    await window.api.publish.unlink(link.id)
+  },
+
+  async addFileReferences(chatId) {
+    try {
+      const added = await window.api.references.addFiles(chatId)
+      if (added.length) get().setNotice({ text: `Added ${added.map((r) => r.label).join(', ')} as context` })
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async addArtifactReference(chatId, source) {
+    try {
+      const ref = await window.api.references.addArtifact(chatId, source)
+      get().setNotice({ text: `Added ${ref.label} as context` })
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async removeReference(chatId, id) {
+    await window.api.references.remove(chatId, id)
+  },
+
+  openReferencePicker(chatId) {
+    set({ referencePicker: chatId })
+  },
+
+  setDraft(chatId, update) {
+    set((s) => ({ drafts: { ...s.drafts, [chatId]: update(s.drafts[chatId] ?? emptyDraft) } }))
+  },
+
+  clearDraft(chatId) {
+    set((s) => {
+      if (!s.drafts[chatId]) return s
+      const next = { ...s.drafts }
+      delete next[chatId]
+      return { drafts: next }
+    })
+  },
+
   openArtifact(name) {
     set({ selectedArtifact: name, artifactPanelOpen: true })
+  },
+
+  setSidebarWidth(width) {
+    set((s) => (s.sidebarWidth === width ? s : { sidebarWidth: width }))
+  },
+
+  setArtifactPanelWidth(width) {
+    set((s) => (s.artifactPanelWidth === width ? s : { artifactPanelWidth: width }))
   },
 
   toggleArtifactPanel() {

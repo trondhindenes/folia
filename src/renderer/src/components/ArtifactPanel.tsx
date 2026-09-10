@@ -1,80 +1,151 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, Eye, FilePlus2, FolderOpen, Pencil, Trash2, X } from 'lucide-react'
+import { BookOpen, CloudUpload, ExternalLink, Eye, FilePlus2, FileText, FolderOpen, Link2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import type { ArtifactWithContent } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
 import { cx, relativeTime } from '../lib/format'
+import { clampPanelWidth, PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY } from '../lib/layout'
+import { useResizable } from '../lib/resizable'
+import { ResizeHandle } from './ResizeHandle'
+import { PublishDialog } from './PublishDialog'
 
-const DEFAULT_WIDTH = 420
-const MIN_WIDTH = 320
-const SIDEBAR_WIDTH = 260
-const MIN_CHAT_WIDTH = 480
-const WIDTH_KEY = 'artifactPanelWidth'
 
-function clampWidth(w: number): number {
-  const max = Math.max(MIN_WIDTH, window.innerWidth - SIDEBAR_WIDTH - MIN_CHAT_WIDTH)
-  return Math.min(Math.max(w, MIN_WIDTH), max)
+const PROVIDER_LABEL = { outline: 'Outline', onedrive: 'OneDrive' } as const
+
+/** Where the open artifact has been pushed, one row per destination, with Update lit when it drifted. */
+function PublishedLinks({ chatId, name }: { chatId: string; name: string }) {
+  const links = useStore((s) => s.links[chatId])?.filter((l) => l.artifactName === name) ?? []
+  const updateLink = useStore((s) => s.updateLink)
+  const refreshLink = useStore((s) => s.refreshLink)
+  const unlink = useStore((s) => s.unlink)
+  const [busy, setBusy] = useState<string | null>(null)
+  if (links.length === 0) return null
+
+  const state = (l: (typeof links)[number]) =>
+    !l.pushedAt ? 'linked, not pushed yet' : l.dirty ? `changed since ${relativeTime(l.pushedAt)}` : `pushed ${relativeTime(l.pushedAt)}`
+
+  return (
+    <ul className="mx-4 mb-2 flex flex-col gap-1">
+      {links.map((l) => (
+        <li key={l.id} className="flex items-center gap-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-[11px] text-muted">
+          <span className="flex shrink-0" title={`Published to ${PROVIDER_LABEL[l.provider]}`}>
+            <CloudUpload size={12} />
+          </span>
+          <span className="min-w-0 flex-1 truncate" title={`${l.remoteTitle} — ${l.remoteUrl}`}>
+            {PROVIDER_LABEL[l.provider]} · {l.targetLabel} › {l.remoteTitle} · {state(l)}
+          </span>
+          <button
+            onClick={async () => {
+              setBusy(`refresh:${l.id}`)
+              await refreshLink(l)
+              setBusy(null)
+            }}
+            disabled={busy !== null}
+            className="rounded-md p-0.5 hover:text-ink disabled:opacity-50"
+            title="Re-read the page's title and location from the provider"
+          >
+            <RefreshCw size={12} className={cx(busy === `refresh:${l.id}` && 'animate-spin')} />
+          </button>
+          {l.dirty && (
+            <button
+              onClick={async () => {
+                setBusy(l.id)
+                await updateLink(l)
+                setBusy(null)
+              }}
+              disabled={busy !== null}
+              className="inline-flex items-center gap-1 rounded-md border border-accent/40 bg-accent-soft px-1.5 py-0.5 text-accent hover:border-accent disabled:opacity-50"
+              title="Push the current content"
+            >
+              <RefreshCw size={11} className={cx(busy === l.id && 'animate-spin')} /> Update
+            </button>
+          )}
+          <a href={l.remoteUrl} target="_blank" rel="noreferrer" className="rounded-md p-0.5 hover:text-ink" title="Open">
+            <ExternalLink size={12} />
+          </a>
+          <button onClick={() => void unlink(l)} className="rounded-md p-0.5 hover:text-red-600" title="Forget this link (the page stays)">
+            <X size={12} />
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
-function loadWidth(): number {
-  try {
-    const n = Number(localStorage.getItem(WIDTH_KEY))
-    return n > 0 ? clampWidth(n) : DEFAULT_WIDTH
-  } catch {
-    return DEFAULT_WIDTH
-  }
-}
+/**
+ * Documents the chat can read but does not own. They live next to the artifacts because that is
+ * where the chat's documents already are, but they are deliberately a separate, thinner list:
+ * the assistant reads them and never writes them.
+ */
+function ContextSection({ chatId, shared }: { chatId: string; shared: boolean }) {
+  const refs = useStore((s) => s.references[chatId]) ?? []
+  const removeReference = useStore((s) => s.removeReference)
+  const openPicker = useStore((s) => s.openReferencePicker)
 
-/** Drag handle on the panel's left edge. Width is remembered per machine. */
-function useResizablePanel() {
-  const [width, setWidth] = useState(loadWidth)
-  const [dragging, setDragging] = useState(false)
-
-  useEffect(() => {
-    const onResize = () => setWidth((w) => clampWidth(w))
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-
-  const startDrag = useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    setDragging(true)
-    document.body.style.cursor = 'col-resize'
-    const onMove = (ev: MouseEvent) => setWidth(clampWidth(window.innerWidth - ev.clientX))
-    const onUp = () => {
-      setDragging(false)
-      document.body.style.cursor = ''
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      setWidth((w) => {
-        try {
-          localStorage.setItem(WIDTH_KEY, String(w))
-        } catch {
-          // ignore
-        }
-        return w
-      })
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-  }, [])
-
-  const reset = useCallback(() => {
-    setWidth(DEFAULT_WIDTH)
-    try {
-      localStorage.removeItem(WIDTH_KEY)
-    } catch {
-      // ignore
-    }
-  }, [])
-
-  return { width, dragging, startDrag, reset }
+  return (
+    <div className="border-b border-line px-4 pb-3 pt-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs font-semibold tracking-wide text-muted">CONTEXT</span>
+        <button
+          onClick={() => openPicker(chatId)}
+          className="rounded-md p-1 text-muted hover:bg-black/[0.05] hover:text-ink"
+          title="Add a document the assistant can read"
+        >
+          <Plus size={14} />
+        </button>
+      </div>
+      {refs.length === 0 ? (
+        <p className="text-xs text-muted">
+          Nothing referenced. Add another chat&apos;s artifact or a file on this computer for the assistant to read.
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {refs.map((r) => (
+            <li key={r.id} className="group flex items-center gap-2 text-xs">
+              <span className="flex shrink-0" title={r.source.kind === 'artifact' ? "Another chat's artifact, read live" : 'A file on this computer'}>
+                {r.source.kind === 'artifact' ? <Link2 size={12} className="text-muted" /> : <FileText size={12} className="text-muted" />}
+              </span>
+              <span className={cx('min-w-0 truncate', !r.available && 'text-red-700 line-through')} title={r.label}>
+                {r.label}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-muted" title={r.origin}>
+                {r.origin}
+              </span>
+              <button
+                onClick={() => removeReference(chatId, r.id)}
+                className="shrink-0 rounded p-0.5 text-muted opacity-0 hover:text-red-600 group-hover:opacity-100"
+                aria-label={`Remove ${r.label}`}
+              >
+                <X size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {shared && refs.length > 0 && (
+        <p className="mt-2 text-[11px] leading-snug text-muted">
+          References stay on this computer, but anything the assistant quotes from them appears in this shared chat.
+        </p>
+      )}
+    </div>
+  )
 }
 
 export function ArtifactPanel() {
-  const { width, dragging, startDrag, reset } = useResizablePanel()
+  const width = useStore((s) => s.artifactPanelWidth)
+  const setWidth = useStore((s) => s.setArtifactPanelWidth)
+  const sidebarWidth = useStore((s) => s.sidebarWidth)
+  const { dragging, startDrag, reset } = useResizable({
+    width,
+    setWidth,
+    clamp: (w) => clampPanelWidth(w, sidebarWidth),
+    defaultWidth: PANEL_DEFAULT_WIDTH,
+    edge: 'left',
+    storageKey: PANEL_WIDTH_KEY
+  })
   const chatId = useStore((s) => s.selectedChatId)
   const list = useStore((s) => (s.selectedChatId ? s.artifacts[s.selectedChatId] : undefined)) ?? []
+  const shared = useStore((s) => !!s.chats.find((c) => c.id === s.selectedChatId)?.sharedAt)
   const selected = useStore((s) => s.selectedArtifact)
   const openArtifact = useStore((s) => s.openArtifact)
   const enterReading = useStore((s) => s.enterReading)
@@ -82,6 +153,7 @@ export function ArtifactPanel() {
   const [doc, setDoc] = useState<ArtifactWithContent | null>(null)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  const [publishing, setPublishing] = useState(false)
 
   const current = list.find((a) => a.name === selected)
 
@@ -132,15 +204,7 @@ export function ArtifactPanel() {
       style={{ width }}
       className={cx('relative flex h-full shrink-0 flex-col border-l border-line bg-paper', dragging && 'select-none')}
     >
-      <div
-        onMouseDown={startDrag}
-        onDoubleClick={reset}
-        title="Drag to resize, double-click to reset"
-        className={cx(
-          'absolute left-0 top-0 z-20 h-full w-1.5 -translate-x-1/2 cursor-col-resize hover:bg-accent/40',
-          dragging && 'bg-accent/60'
-        )}
-      />
+      <ResizeHandle edge="left" dragging={dragging} onStart={startDrag} onReset={reset} />
       <div className="drag flex h-[52px] items-center justify-between px-4">
         <span className="text-xs font-semibold tracking-wide text-muted">ARTIFACTS</span>
         <div className="no-drag flex items-center gap-1">
@@ -173,6 +237,8 @@ export function ArtifactPanel() {
         ))}
       </div>
 
+      <ContextSection chatId={chatId} shared={shared} />
+
       {doc ? (
         <>
           <div className="flex items-center gap-1 px-4 py-2 text-xs text-muted">
@@ -191,6 +257,9 @@ export function ArtifactPanel() {
             >
               <BookOpen size={13} />
             </button>
+            <button onClick={() => setPublishing(true)} className="rounded-md p-1 hover:text-ink" title="Publish to Outline or OneDrive">
+              <CloudUpload size={13} />
+            </button>
             <button
               onClick={() => window.api.artifacts.revealInFinder(chatId, doc.name)}
               className="rounded-md p-1 hover:text-ink"
@@ -202,6 +271,8 @@ export function ArtifactPanel() {
               <Trash2 size={13} />
             </button>
           </div>
+          <PublishedLinks chatId={chatId} name={doc.name} />
+          {publishing && <PublishDialog chatId={chatId} name={doc.name} onClose={() => setPublishing(false)} />}
           {editing ? (
             <textarea
               value={draft}

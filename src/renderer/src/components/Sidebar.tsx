@@ -3,6 +3,9 @@ import { ChevronDown, ChevronRight, FolderPlus, MessageSquarePlus, Search, Setti
 import { tagLabel, type Chat, type Topic } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx, relativeTime } from '../lib/format'
+import { clampSidebarWidth, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_WIDTH_KEY } from '../lib/layout'
+import { useResizable } from '../lib/resizable'
+import { ResizeHandle } from './ResizeHandle'
 import { TopicDialog } from './TopicDialog'
 
 export function Sidebar() {
@@ -21,6 +24,18 @@ export function Sidebar() {
   const topicDialog = useStore((s) => s.topicDialog)
   const openTopicDialog = useStore((s) => s.openTopicDialog)
   const me = useStore((s) => s.syncStatus?.user?.id)
+  const width = useStore((s) => s.sidebarWidth)
+  const setWidth = useStore((s) => s.setSidebarWidth)
+  // The artifact panel keeps its own width; the sidebar may only take what is left over.
+  const panelWidth = useStore((s) => (s.artifactPanelOpen && s.view === 'chat' ? s.artifactPanelWidth : 0))
+  const { dragging, startDrag, reset } = useResizable({
+    width,
+    setWidth,
+    clamp: (w) => clampSidebarWidth(w, panelWidth),
+    defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+    edge: 'right',
+    storageKey: SIDEBAR_WIDTH_KEY
+  })
 
   const q = filter.trim().toLowerCase()
   const visible = useMemo(
@@ -55,7 +70,11 @@ export function Sidebar() {
           active ? 'bg-panel shadow-sm' : 'hover:bg-black/[0.04]'
         )}
       >
-        {chat.sharedAt && <Users size={12} className="shrink-0 text-accent" />}
+        {chat.sharedAt && (
+          <span className="flex shrink-0" title={isFromOthers(chat) ? `Shared by ${chat.sharing?.ownerName ?? 'someone else'}` : 'Shared with others'}>
+            <Users size={12} className="text-accent" />
+          </span>
+        )}
         <span className="min-w-0 flex-1 truncate" title={isFromOthers(chat) ? `Shared by ${chat.sharing?.ownerName ?? 'someone else'}` : undefined}>
           {chat.title}
         </span>
@@ -115,7 +134,11 @@ export function Sidebar() {
   }
 
   return (
-    <aside className="flex h-full w-[260px] shrink-0 flex-col border-r border-line bg-paper">
+    <aside
+      style={{ width }}
+      className={cx('relative flex h-full shrink-0 flex-col border-r border-line bg-paper', dragging && 'select-none')}
+    >
+      <ResizeHandle edge="right" dragging={dragging} onStart={startDrag} onReset={reset} />
       <div className={cx('drag flex h-[52px] shrink-0 items-end px-3 pb-2', window.platform === 'darwin' && 'pl-[84px]')}>
         <span className="text-xs font-semibold tracking-wide text-muted">CHATS</span>
       </div>

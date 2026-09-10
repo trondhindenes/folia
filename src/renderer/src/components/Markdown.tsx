@@ -31,7 +31,7 @@ const components: Components = {
       )
     }
     return (
-      <a href={href} {...rest}>
+      <a href={href} title={href} {...rest}>
         {children}
       </a>
     )
