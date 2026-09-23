@@ -149,6 +149,7 @@ function transcript(history: Message[], selfName: string | undefined): string {
 /** Which of the CLI's internal model slots each model we offer belongs to. */
 const SLOT: Record<ModelId, keyof BackendModelMap> = {
   'claude-fable-5-1': 'fable',
+  'claude-opus-5-5': 'opus',
   'claude-opus-5': 'opus',
   'claude-sonnet-5': 'sonnet',
   'claude-haiku-4-5': 'haiku'

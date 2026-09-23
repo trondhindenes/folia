@@ -1,10 +1,17 @@
 import type { PublishProvider, PublishSettings } from '@ai-chat-tool/protocol'
 import { OutlinePublisher } from './outline'
+import { OneDrivePublisher } from './onedrive'
 import type { Publisher } from './publisher'
 
-/** The destinations the app knows how to push to, each reading its settings live. */
+let registry: Publisher[] | null = null
+
+/**
+ * The destinations the app knows how to push to, each reading its settings live. Built once:
+ * OneDrive keeps a sign-in in progress and a token cache, which must outlive a single call.
+ */
 export function publishers(settings: () => PublishSettings): Publisher[] {
-  return [new OutlinePublisher(() => settings().outline)]
+  registry ??= [new OutlinePublisher(() => settings().outline), new OneDrivePublisher(() => settings().onedrive)]
+  return registry
 }
 
 export function publisherFor(provider: PublishProvider, settings: () => PublishSettings): Publisher {

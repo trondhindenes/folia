@@ -3,10 +3,16 @@
 // result as an artifact link. Nothing here touches the database.
 import type { PublishProvider, PublishTarget } from '@ai-chat-tool/protocol'
 
-/** What a destination receives: a title and the markdown body, already split. */
+/**
+ * What a destination receives. Page-shaped providers (Outline) take the title and the body
+ * with the title lifted out; file-shaped ones (OneDrive) write `raw` under `name` unchanged.
+ */
 export interface PublishDoc {
+  /** The artifact's file name, e.g. notes.md. */
+  name: string
   title: string
   text: string
+  raw: string
 }
 
 /** What a destination hands back: enough to find the document again and to detect upstream edits. */
@@ -33,6 +39,12 @@ export interface Publisher {
   update(doc: PublishDoc, remoteId: string): Promise<RemoteDoc>
   /** Find an existing document from whatever a person pastes: a URL, or the provider's id. */
   resolve(ref: string): Promise<RemoteDoc>
+  /** Find a folder from a pasted link, for places `targets()` does not list. */
+  resolveTarget?(ref: string): Promise<PublishTarget>
+  /** Interactive sign-in, for providers whose credential is not a pasted token. */
+  signIn?(onCode: (code: { userCode: string; verificationUri: string }) => void): Promise<void>
+  cancelSignIn?(): void
+  signOut?(): Promise<void>
 }
 
 /**
@@ -41,6 +53,6 @@ export interface Publisher {
  */
 export function splitTitle(name: string, content: string): PublishDoc {
   const m = /^\s*#\s+(.+?)\s*\r?\n/.exec(content)
-  if (m) return { title: m[1], text: content.slice(m[0].length).replace(/^\s*\n/, '') }
-  return { title: name.replace(/\.(md|markdown)$/i, ''), text: content }
+  if (m) return { name, title: m[1], text: content.slice(m[0].length).replace(/^\s*\n/, ''), raw: content }
+  return { name, title: name.replace(/\.(md|markdown)$/i, ''), text: content, raw: content }
 }

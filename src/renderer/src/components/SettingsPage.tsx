@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, Download, LogIn, LogOut, RefreshCw, Users } from 'lucide-react'
 import { PrincipalPicker } from './ShareDialog'
 import { AdminPanel } from './AdminPanel'
-import type { BackendModelMap, BackendProbe, ClaudeCliInfo, PublishCheck, SearchServerState } from '@ai-chat-tool/protocol'
+import type { BackendModelMap, BackendProbe, ClaudeCliInfo, DeviceCodePrompt, PublishCheck, SearchServerState } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
 import { describeKey } from '../lib/keys'
@@ -629,7 +629,133 @@ function PublishSection() {
           Check
         </button>
       </Row>
+      <OneDriveRows />
     </section>
+  )
+}
+
+/**
+ * OneDrive needs an Entra app registration (its id and tenant) and a sign-in. The sign-in is the
+ * device-code flow: the code arrives as an event while the IPC call waits for the browser side.
+ */
+function OneDriveRows() {
+  const settings = useStore((s) => s.settings)
+  const updateSettings = useStore((s) => s.updateSettings)
+  const [clientId, setClientId] = useState(settings?.publish.onedrive.clientId ?? '')
+  const [tenantId, setTenantId] = useState(settings?.publish.onedrive.tenantId ?? 'common')
+  const [state, setState] = useState<PublishCheck | 'checking' | 'signing-in' | null>(null)
+  const [code, setCode] = useState<DeviceCodePrompt | null>(null)
+
+  useEffect(() => setClientId(settings?.publish.onedrive.clientId ?? ''), [settings?.publish.onedrive.clientId])
+  useEffect(() => setTenantId(settings?.publish.onedrive.tenantId ?? 'common'), [settings?.publish.onedrive.tenantId])
+  useEffect(() => window.events.on('publish:deviceCode', (p) => p.provider === 'onedrive' && setCode(p)), [])
+  // Say who is signed in as soon as the registration is filled in.
+  const configured = !!settings?.publish.onedrive.clientId
+  useEffect(() => {
+    if (!configured) return
+    let alive = true
+    setState('checking')
+    void window.api.publish.check('onedrive').then((r) => alive && setState(r))
+    return () => {
+      alive = false
+    }
+  }, [configured])
+  if (!settings) return null
+  const od = settings.publish.onedrive
+
+  async function signIn() {
+    setState('signing-in')
+    setCode(null)
+    const result = await window.api.publish.signIn('onedrive')
+    setCode(null)
+    setState(result)
+  }
+
+  async function signOut() {
+    await window.api.publish.signOut('onedrive')
+    setState({ ok: false, error: 'Signed out.' })
+  }
+
+  const signedIn = typeof state === 'object' && state !== null && state.ok
+  const hint =
+    state === 'checking'
+      ? 'Checking…'
+      : state === 'signing-in'
+        ? code
+          ? `Enter the code ${code.userCode} in the browser window that opened, then sign in.`
+          : 'Starting sign-in…'
+        : state?.ok
+          ? `Signed in as ${state.account}`
+          : state
+            ? state.error
+            : 'Fill in the registration, then sign in.'
+
+  return (
+    <>
+      <div className="mt-6 mb-1 text-sm font-semibold">OneDrive</div>
+      <p className="mb-2 text-xs text-muted">
+        Files go to your own OneDrive (Files.ReadWrite, which needs no admin consent). Needs an Entra app registration set up as a public client with the device code flow enabled.
+      </p>
+      <Row label="Application (client) id" hint="From the app registration's overview page.">
+        <input
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          onBlur={() => clientId.trim() !== od.clientId && void updateSettings({ publish: { onedrive: { clientId: clientId.trim() } } })}
+          placeholder="00000000-0000-…"
+          className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+        />
+      </Row>
+      <Row label="Directory (tenant) id" hint='Your tenant id, or "common" if the registration is multi-tenant.'>
+        <input
+          value={tenantId}
+          onChange={(e) => setTenantId(e.target.value)}
+          onBlur={() => tenantId.trim() !== od.tenantId && void updateSettings({ publish: { onedrive: { tenantId: tenantId.trim() || 'common' } } })}
+          className="w-64 rounded-md border border-line bg-paper px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+        />
+      </Row>
+      <Row
+        label="Shared and team folders"
+        hint={
+          od.sharedAccess
+            ? 'Asks for Files.ReadWrite.All: folders shared with you, and team libraries by pasted link. Sign in again after changing this.'
+            : 'Off: your own OneDrive only (Files.ReadWrite, no admin consent). On: also folders shared with you and team libraries — Files.ReadWrite.All, which some tenants make an admin approve.'
+        }
+      >
+        <Toggle
+          checked={od.sharedAccess}
+          onChange={(sharedAccess) => {
+            void updateSettings({ publish: { onedrive: { sharedAccess } } })
+            if (signedIn) setState({ ok: false, error: 'Permissions changed: sign in again.' })
+          }}
+        />
+      </Row>
+      <Row label="Account" hint={hint}>
+        <div className="flex items-center gap-2">
+          {code && state === 'signing-in' && (
+            <code className="rounded-md border border-line bg-paper px-2 py-1 text-xs tracking-widest select-all" title="Click to select, then copy">
+              {code.userCode}
+            </code>
+          )}
+          {state === 'signing-in' ? (
+            <button onClick={() => void window.api.publish.cancelSignIn('onedrive')} className="rounded-md border border-line px-3 py-1 text-xs hover:border-accent hover:text-accent">
+              Cancel
+            </button>
+          ) : signedIn ? (
+            <button onClick={() => void signOut()} className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1 text-xs hover:border-accent hover:text-accent">
+              <LogOut size={13} /> Sign out
+            </button>
+          ) : (
+            <button
+              onClick={() => void signIn()}
+              disabled={!od.clientId || state === 'checking'}
+              className="inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1 text-xs hover:border-accent hover:text-accent disabled:opacity-40"
+            >
+              <LogIn size={13} /> Sign in
+            </button>
+          )}
+        </div>
+      </Row>
+    </>
   )
 }
 

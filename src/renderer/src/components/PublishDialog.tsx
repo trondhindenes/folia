@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookMarked, Link2, RefreshCw, Search } from 'lucide-react'
+import { BookMarked, FolderInput, Link2, RefreshCw, Search } from 'lucide-react'
 import type { PublishTarget } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
@@ -24,6 +24,7 @@ export function PublishDialog({ chatId, name, onClose }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [ref, setRef] = useState('')
+  const [folderRef, setFolderRef] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -42,9 +43,11 @@ export function PublishDialog({ chatId, name, onClose }: Props) {
   }, [load])
 
   const visible = (targets ?? []).filter((t) => t.label.toLowerCase().includes(q.trim().toLowerCase()))
-  const configured = targets !== null && targets.length > 0
-  // Only one provider exists today; when OneDrive lands this becomes a choice.
-  const provider: PublishTarget['provider'] = 'outline'
+  // A provider is configured exactly when it offered at least one target.
+  const providers = [...new Set((targets ?? []).map((t) => t.provider))]
+  const configured = providers.length > 0
+  const [chosen, setChosen] = useState<PublishTarget['provider'] | null>(null)
+  const provider = chosen && providers.includes(chosen) ? chosen : providers[0]
 
   async function pick(target: PublishTarget) {
     setBusy(target.id)
@@ -53,8 +56,23 @@ export function PublishDialog({ chatId, name, onClose }: Props) {
     if (ok) onClose()
   }
 
+  /** A folder the list does not show: shared with you, a Teams channel, anything deep. */
+  async function pickFolderLink() {
+    if (!folderRef.trim()) return
+    setBusy('folder')
+    try {
+      const target = await window.api.publish.resolveTarget('onedrive', folderRef)
+      const ok = await pushArtifact(chatId, name, target)
+      if (ok) onClose()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
   async function linkExisting() {
-    if (!ref.trim()) return
+    if (!ref.trim() || !provider) return
     setBusy('link')
     const ok = await linkArtifact(chatId, name, provider, ref)
     setBusy(null)
@@ -114,16 +132,52 @@ export function PublishDialog({ chatId, name, onClose }: Props) {
           ))}
         </div>
 
+        {providers.includes('onedrive') && (
+          <div className="border-t border-line px-5 py-3">
+            <div className="mb-1.5 text-xs font-medium">Or publish into a OneDrive folder by link</div>
+            <div className="flex items-center gap-2">
+              <FolderInput size={13} className="shrink-0 text-muted" />
+              <input
+                value={folderRef}
+                onChange={(e) => setFolderRef(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && void pickFolderLink()}
+                placeholder="Paste a folder link from OneDrive, SharePoint or Teams"
+                className="w-full rounded-md border border-line bg-paper px-2 py-1 text-xs outline-none focus:border-accent"
+              />
+              <button
+                onClick={() => void pickFolderLink()}
+                disabled={!folderRef.trim() || busy !== null}
+                className="shrink-0 rounded-md border border-line px-3 py-1 text-xs hover:border-accent hover:text-accent disabled:opacity-40"
+              >
+                {busy === 'folder' ? 'Pushing…' : 'Publish'}
+              </button>
+            </div>
+            <p className="mt-1.5 text-[11px] text-muted">Folders shared with you and team libraries need "Shared and team folders" switched on in Settings.</p>
+          </div>
+        )}
+
         {configured && (
           <div className="border-t border-line px-5 py-3">
-            <div className="mb-1.5 text-xs font-medium">Or link to a page that already exists</div>
+            <div className="mb-1.5 flex items-center gap-2 text-xs font-medium">
+              <span className="flex-1">Or link to a {provider === 'onedrive' ? 'file' : 'page'} that already exists</span>
+              {providers.length > 1 &&
+                providers.map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => setChosen(p)}
+                    className={cx('rounded-md border px-1.5 py-0.5 text-[11px]', p === provider ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted hover:border-ink/30')}
+                  >
+                    {PROVIDER_LABEL[p]}
+                  </button>
+                ))}
+            </div>
             <div className="flex items-center gap-2">
               <Link2 size={13} className="shrink-0 text-muted" />
               <input
                 value={ref}
                 onChange={(e) => setRef(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void linkExisting()}
-                placeholder="Paste the page URL or id"
+                placeholder={provider === 'onedrive' ? 'Paste the file link, or a path like /Documents/notes.md' : 'Paste the page URL or id'}
                 className="w-full rounded-md border border-line bg-paper px-2 py-1 text-xs outline-none focus:border-accent"
               />
               <button
@@ -134,7 +188,7 @@ export function PublishDialog({ chatId, name, onClose }: Props) {
                 {busy === 'link' ? 'Linking…' : 'Link'}
               </button>
             </div>
-            <p className="mt-1.5 text-[11px] text-muted">Nothing is pushed until you press Update, so a page you filled in at the provider keeps its content until you choose.</p>
+            <p className="mt-1.5 text-[11px] text-muted">Nothing is pushed until you press Update, so what is already there keeps its content until you choose.</p>
           </div>
         )}
 

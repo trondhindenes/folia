@@ -36,14 +36,18 @@ function defaults(): Settings {
       toggleKey: ''
     },
     publish: {
-      outline: { url: '', token: '' }
+      outline: { url: '', token: '' },
+      onedrive: { clientId: '', tenantId: 'common', sharedAccess: false }
     }
   }
 }
 
 /** One nested object per provider, each merged field by field. */
 function mergePublish(current: PublishSettings, patch: PublishSettingsPatch | undefined): PublishSettings {
-  return { outline: { ...current.outline, ...(patch?.outline ?? {}) } }
+  return {
+    outline: { ...current.outline, ...(patch?.outline ?? {}) },
+    onedrive: { ...current.onedrive, ...(patch?.onedrive ?? {}) }
+  }
 }
 
 /** `backend` and its model map are nested, so a patch has to merge into them rather than replace them. */

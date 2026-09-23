@@ -526,6 +526,11 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): Ipc
         emit('links:changed', { chatId: link.chatId })
         return updated
       },
+      resolveTarget: async (provider, ref) => {
+        const p = publisherFor(provider, () => settings.get().publish)
+        if (!p.resolveTarget) throw new Error(`${provider} has no folders to link to`)
+        return p.resolveTarget(ref)
+      },
       unlink: (linkId) => {
         const link = links.getLink(db, linkId)
         if (!link) return
@@ -539,6 +544,23 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): Ipc
         } catch (err) {
           return { ok: false as const, error: (err as Error).message }
         }
+      },
+      signIn: async (provider) => {
+        const p = publisherFor(provider, () => settings.get().publish)
+        if (!p.signIn) throw new Error(`${provider} does not sign in; paste its token in Settings`)
+        try {
+          await p.signIn((code) => emit('publish:deviceCode', { provider, ...code }))
+          const { account } = await p.check()
+          return { ok: true as const, account }
+        } catch (err) {
+          return { ok: false as const, error: (err as Error).message }
+        }
+      },
+      cancelSignIn: (provider) => {
+        publisherFor(provider, () => settings.get().publish).cancelSignIn?.()
+      },
+      signOut: async (provider) => {
+        await publisherFor(provider, () => settings.get().publish).signOut?.()
       }
     },
     artifacts: {

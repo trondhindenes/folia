@@ -108,10 +108,10 @@ artifact toolbar jumps to the file.
   header to start the chat inside that topic. A chat starts as "New chat" and gets a generated
   title after the first exchange, unless you have already renamed it.
 - **Rename**: click the title in the chat header, type, press Enter or click away.
-- **Model**: the dropdown in the header switches between Fable 5.1, Opus 5, Sonnet 5 and Haiku
-  4.5 for the next turn onwards. New chats start on Opus 5; Fable 5.1 is the deepest reasoner but
-  runs slower and costs about twice as much per token, so pick it per chat when the problem
-  earns it.
+- **Model**: the dropdown in the header switches between Fable 5.1, Opus 5.5, Opus 5, Sonnet 5
+  and Haiku 4.5 for the next turn onwards. New chats start on Opus 5.5; Fable 5.1 is the deepest
+  reasoner but runs slower and costs more than twice as much per token, so pick it per chat when
+  the problem earns it.
 - **Move to a topic**: the topic dropdown in the header. "No topic" puts it in the unfiled group at
   the bottom of the sidebar.
 - **Delete**: hover a chat in the sidebar and click the trash icon. This removes the chat, its
@@ -213,13 +213,34 @@ once they have arrived.
 ### Publishing artifacts
 
 When an artifact is ready, push it somewhere people already look. Set up a destination once in
-Settings → Publishing (Outline today: the workspace URL and a personal API token from Outline's
-Settings → API; OneDrive is next). Then in the artifact panel, the cloud button on an open
-artifact asks where it should go — an Outline collection — and creates the page: a leading `# H1`
-becomes the page title, the rest is the body.
+Settings → Publishing, then in the artifact panel the cloud button on an open artifact asks where
+it should go and creates it there. Two destinations exist:
 
-The page can also exist first: create it in Outline, then paste its URL or id into the "link to
-a page that already exists" box in the same dialog. Linking pushes nothing — the row shows
+- **Outline** — the workspace URL and a personal API token from Outline's Settings → API. The
+  artifact becomes a page in the collection you pick: a leading `# H1` is the page title, the
+  rest is the body.
+- **OneDrive** — the artifact is written unchanged as a `.md` file into the folder you pick: the
+  top level, any folder directly under it, or — with *Shared and team folders* on — a folder
+  someone shared with you. Any other folder, including a Teams channel's Files or a deep folder
+  in a library, is reached by pasting its link into the "publish into a OneDrive folder by link"
+  box. It needs an Entra app registration and a sign-in, see below.
+
+**OneDrive setup.** In the Entra admin centre register an application (single- or multi-tenant),
+under *Authentication* add the *Mobile and desktop applications* platform and enable *Allow public
+client flows*, and under *API permissions* add the delegated Microsoft Graph permission
+`Files.ReadWrite`. Put the application (client) id and the directory (tenant) id — or `common`
+for a multi-tenant registration — in Settings → Publishing and click *Sign in*: a code appears,
+the browser opens Microsoft's device-login page, you enter the code and sign in. `Files.ReadWrite`
+covers your own OneDrive only and is a permission a user can normally consent to themselves.
+Folders other people shared with you, and team (SharePoint) libraries, need `Files.ReadWrite.All`
+instead, which many tenants make an admin approve: add that permission to the registration too
+(an admin grants consent on the same page), switch on *Shared and team folders* in Settings, and
+sign in again. Tokens are kept in `onedrive-tokens.bin` in the data directory, encrypted with the
+OS keychain; *Sign out* deletes them.
+
+The page or file can also exist first: create it at the provider, then paste its URL into the
+"link to … that already exists" box in the same dialog (Outline also takes the page id; OneDrive
+also takes a sharing link or a path like `/Documents/notes.md`). Linking pushes nothing — the row shows
 "linked, not pushed yet" and the next **Update** sends the content, so a page you started
 filling in at the provider keeps what it has until you choose. The list of collections has a
 reload button for one you added a moment ago.

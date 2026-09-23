@@ -2,7 +2,7 @@ import type { AdminUserInfo, ChatAccess, DirectoryResponse, Grant, GroupInfo, In
 // Domain model shared between main, preload and renderer.
 // This is also the contract the future server API will expose.
 
-export type ModelId = 'claude-fable-5-1' | 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5'
+export type ModelId = 'claude-fable-5-1' | 'claude-opus-5-5' | 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5'
 
 export interface ModelInfo {
   id: ModelId
@@ -12,12 +12,13 @@ export interface ModelInfo {
 
 export const MODELS: ModelInfo[] = [
   { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Deepest reasoning; slower and about twice the price of Opus' },
-  { id: 'claude-opus-5', label: 'Opus 5', description: 'Very capable, best for research' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Long-running agentic and knowledge work; the default' },
+  { id: 'claude-opus-5', label: 'Opus 5', description: 'Previous Opus, still available' },
   { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Fast and capable' },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Fastest, cheapest' }
 ]
 
-export const DEFAULT_MODEL: ModelId = 'claude-opus-5'
+export const DEFAULT_MODEL: ModelId = 'claude-opus-5-5'
 
 /**
  * A tag is a keyword. `value` is empty for plain keywords; the optional
@@ -314,12 +315,37 @@ export interface OutlineSettings {
   token: string
 }
 
+/**
+ * OneDrive through Microsoft Graph. Sign-in is the device-code flow against an Entra app
+ * registration; the tokens live in an encrypted cache next to the database, never in settings.
+ */
+export interface OneDriveSettings {
+  /** Application (client) id of the Entra registration. Empty: not configured. */
+  clientId: string
+  /** Directory (tenant) id, or "common" for a multi-tenant registration. */
+  tenantId: string
+  /**
+   * Also reach folders shared with the user and team (SharePoint) libraries. Asks for
+   * Files.ReadWrite.All instead of Files.ReadWrite, which many tenants make an admin approve.
+   */
+  sharedAccess: boolean
+}
+
 export interface PublishSettings {
   outline: OutlineSettings
+  onedrive: OneDriveSettings
 }
 
 export interface PublishSettingsPatch {
   outline?: Partial<OutlineSettings>
+  onedrive?: Partial<OneDriveSettings>
+}
+
+/** What a person has to do to finish a device-code sign-in. */
+export interface DeviceCodePrompt {
+  provider: PublishProvider
+  userCode: string
+  verificationUri: string
 }
 
 /** A place a document can be pushed to: an Outline collection, later a OneDrive folder. */
@@ -610,10 +636,19 @@ export interface Api {
     link(chatId: string, name: string, provider: PublishProvider, ref: string): Promise<ArtifactLink>
     /** Re-read the remote page's title, location and URL after it was renamed or moved. */
     refresh(linkId: string): Promise<ArtifactLink>
+    /** Turn a pasted folder link into a target, for folders the provider does not list. */
+    resolveTarget(provider: PublishProvider, ref: string): Promise<PublishTarget>
     /** Forget a link. The remote document is left alone. */
     unlink(linkId: string): Promise<void>
     /** Try the provider's credentials and say who they belong to. */
     check(provider: PublishProvider): Promise<PublishCheck>
+    /**
+     * Interactive sign-in for providers that need one (OneDrive). Resolves when it completes;
+     * the code to type arrives meanwhile as a `publish:deviceCode` event.
+     */
+    signIn(provider: PublishProvider): Promise<PublishCheck>
+    cancelSignIn(provider: PublishProvider): Promise<void>
+    signOut(provider: PublishProvider): Promise<void>
   }
   artifacts: {
     list(chatId: string): Promise<Artifact[]>
@@ -637,6 +672,7 @@ export interface Events {
   'artifacts:changed': { chatId: string }
   'references:changed': { chatId: string }
   'links:changed': { chatId: string }
+  'publish:deviceCode': DeviceCodePrompt
   'search:status': { status: SearchStatus }
   'sync:status': { status: SyncStatus }
 }
