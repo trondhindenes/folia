@@ -2,13 +2,15 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, FolderPlus, MessageSquarePlus, Search, Settings, Settings2, Trash2, Users } from 'lucide-react'
 import { tagLabel, type Chat, type Topic } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
-import { cx, relativeTime } from '../lib/format'
+import { cx } from '../lib/format'
+import { useDates } from '../lib/dates'
 import { clampSidebarWidth, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_WIDTH_KEY } from '../lib/layout'
 import { useResizable } from '../lib/resizable'
 import { ResizeHandle } from './ResizeHandle'
 import { TopicDialog } from './TopicDialog'
 
 export function Sidebar() {
+  const { relativeTime } = useDates()
   const topics = useStore((s) => s.topics)
   const chats = useStore((s) => s.chats)
   const selectedChatId = useStore((s) => s.selectedChatId)

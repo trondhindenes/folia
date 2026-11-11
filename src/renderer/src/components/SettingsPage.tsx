@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, Download, LogIn, LogOut, RefreshCw, Users } from 'lucide-react'
 import { PrincipalPicker } from './ShareDialog'
 import { AdminPanel } from './AdminPanel'
-import type { BackendModelMap, BackendProbe, ClaudeCliInfo, DeviceCodePrompt, PublishCheck, SearchServerState } from '@ai-chat-tool/protocol'
+import type { BackendModelMap, BackendProbe, ClaudeCliInfo, ClockFormat, DateFormat, DeviceCodePrompt, PublishCheck, SearchServerState } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
-import { cx } from '../lib/format'
+import { cx, formatDateTime } from '../lib/format'
 import { describeKey } from '../lib/keys'
 
 const STATE_LABEL: Record<SearchServerState, string> = {
@@ -118,6 +118,39 @@ export function SettingsPage() {
           <p className="mb-5 text-xs text-muted">The distraction-free view of a chat or artifact. Esc always leaves it.</p>
           <Row label="Reading mode toggle" hint="A key that enters and leaves reading mode from anywhere in a chat, for example Tab or Ctrl+Shift+R. Click the field and press the key; Backspace clears it.">
             <KeyCapture value={settings.reading.toggleKey} onChange={(toggleKey) => void updateSettings({ reading: { toggleKey } })} />
+          </Row>
+        </section>
+
+        <section className="mb-10 max-w-[640px]">
+          <h2 className="mb-1 text-base font-semibold">Date and time</h2>
+          <p className="mb-5 text-xs text-muted">How dates and times are written across the app. Ages in lists, such as "5m" in the sidebar, stay as they are.</p>
+          <Row label="Date format">
+            <select
+              value={settings.display.dateFormat}
+              onChange={(e) => void updateSettings({ display: { dateFormat: e.target.value as DateFormat } })}
+              className="rounded-md border border-line bg-paper px-2 py-1 text-sm outline-none"
+            >
+              <option value="system">System default</option>
+              <option value="iso8601">ISO 8601 (2026-02-17)</option>
+              <option value="us">US (2/17/2026)</option>
+              <option value="eu">EU (17/02/2026)</option>
+              <option value="dot">Dot (17.02.2026)</option>
+              <option value="friendly">Friendly (5m ago)</option>
+            </select>
+          </Row>
+          <Row label="Time format" hint={settings.display.dateFormat === 'friendly' ? 'Not used with the friendly date format, which gives an age or a date.' : undefined}>
+            <select
+              value={settings.display.clockFormat}
+              onChange={(e) => void updateSettings({ display: { clockFormat: e.target.value as ClockFormat } })}
+              className="rounded-md border border-line bg-paper px-2 py-1 text-sm outline-none"
+            >
+              <option value="system">System default</option>
+              <option value="24h">24-hour (14:30)</option>
+              <option value="12h">12-hour (2:30 PM)</option>
+            </select>
+          </Row>
+          <Row label="Preview">
+            <span className="font-mono text-xs text-muted">{formatDateTime(new Date(), settings.display)}</span>
           </Row>
         </section>
 

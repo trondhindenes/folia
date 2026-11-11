@@ -5,8 +5,10 @@ import { MODELS } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { TagEditor } from './TagEditor'
 import { cx } from '../lib/format'
+import { useDates } from '../lib/dates'
 
 export function ChatHeader({ chat }: { chat: Chat }) {
+  const dates = useDates()
   const topics = useStore((s) => s.topics)
   const updateChat = useStore((s) => s.updateChat)
   const summarize = useStore((s) => s.summarize)
@@ -43,8 +45,8 @@ export function ChatHeader({ chat }: { chat: Chat }) {
 
   const info: [string, string][] = [
     ...Object.entries(chat.metadata),
-    ['created', new Date(chat.createdAt).toLocaleString()],
-    ['updated', new Date(chat.updatedAt).toLocaleString()],
+    ['created', dates.dateTime(chat.createdAt)],
+    ['updated', dates.dateTime(chat.updatedAt)],
     ...(chat.workingDir ? [['working dir', chat.workingDir] as [string, string]] : []),
     ['chat id', chat.id]
   ]

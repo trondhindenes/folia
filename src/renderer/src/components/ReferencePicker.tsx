@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { ChevronLeft, FileText, FolderOpen, MessageSquare, Search } from 'lucide-react'
 import type { Artifact } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
-import { cx, relativeTime } from '../lib/format'
+import { cx } from '../lib/format'
+import { useDates } from '../lib/dates'
 
 interface Props {
   chatId: string
@@ -14,6 +15,7 @@ interface Props {
  * artifacts up front, and picking the chat first is how people remember where a doc lives.
  */
 export function ReferencePicker({ chatId, onClose }: Props) {
+  const { relativeTime } = useDates()
   const chats = useStore((s) => s.chats)
   const addFiles = useStore((s) => s.addFileReferences)
   const addArtifact = useStore((s) => s.addArtifactReference)

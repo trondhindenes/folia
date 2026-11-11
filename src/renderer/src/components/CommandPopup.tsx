@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Download, Terminal } from 'lucide-react'
 import type { ClaudeSessionInfo } from '@ai-chat-tool/protocol'
 import { COMMANDS, type ParsedCommand } from '../lib/commands'
-import { cx, relativeTime } from '../lib/format'
+import { cx } from '../lib/format'
+import { useDates } from '../lib/dates'
 
 interface Props {
   parsed: ParsedCommand
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function CommandPopup({ parsed, active, onActiveChange, onPickCommand, onImport, onCount, registerEnter }: Props) {
+  const { relativeTime } = useDates()
   const [sessions, setSessions] = useState<ClaudeSessionInfo[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)

@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { FileText, MessageSquare, Search, X } from 'lucide-react'
 import type { SearchKind, SearchResult } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
-import { cx, relativeTime } from '../lib/format'
+import { cx } from '../lib/format'
+import { useDates } from '../lib/dates'
 
 export function SearchOverlay() {
+  const { relativeTime } = useDates()
   const close = useStore((s) => s.closeSearch)
   const status = useStore((s) => s.searchStatus)
   const selectChat = useStore((s) => s.selectChat)

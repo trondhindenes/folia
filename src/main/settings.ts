@@ -35,6 +35,10 @@ function defaults(): Settings {
     reading: {
       toggleKey: ''
     },
+    display: {
+      dateFormat: 'system',
+      clockFormat: 'system'
+    },
     publish: {
       outline: { url: '', token: '' },
       onedrive: { clientId: '', tenantId: 'common', sharedAccess: false }
@@ -81,6 +85,7 @@ export class SettingsStore {
           server: { url, clientId, defaultShareWith: Array.isArray(defaultShareWith) ? defaultShareWith : [], askBeforeShare: !!askBeforeShare },
           assistant: mergeAssistant(this.value.assistant, stored.assistant),
           reading: { ...this.value.reading, ...(stored.reading ?? {}) },
+          display: { ...this.value.display, ...(stored.display ?? {}) },
           publish: mergePublish(this.value.publish, stored.publish)
         }
       } catch {
@@ -100,6 +105,7 @@ export class SettingsStore {
       server: { ...this.value.server, ...(patch.server ?? {}) },
       assistant: mergeAssistant(this.value.assistant, patch.assistant),
       reading: { ...this.value.reading, ...(patch.reading ?? {}) },
+      display: { ...this.value.display, ...(patch.display ?? {}) },
       publish: mergePublish(this.value.publish, patch.publish)
     }
     this.save()

@@ -3,7 +3,8 @@ import { BookOpen, CloudUpload, ExternalLink, Eye, FilePlus2, FileText, Folder, 
 import type { ArtifactWithContent } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
-import { cx, relativeTime } from '../lib/format'
+import { cx } from '../lib/format'
+import { useDates } from '../lib/dates'
 import { clampPanelWidth, PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY } from '../lib/layout'
 import { useResizable } from '../lib/resizable'
 import { ResizeHandle } from './ResizeHandle'
@@ -14,6 +15,7 @@ const PROVIDER_LABEL = { outline: 'Outline', onedrive: 'OneDrive' } as const
 
 /** Where the open artifact has been pushed, one row per destination, with Update lit when it drifted. */
 function PublishedLinks({ chatId, name }: { chatId: string; name: string }) {
+  const { relativeTime } = useDates()
   const links = useStore((s) => s.links[chatId])?.filter((l) => l.artifactName === name) ?? []
   const updateLink = useStore((s) => s.updateLink)
   const refreshLink = useStore((s) => s.refreshLink)
@@ -169,6 +171,7 @@ function AllowedSection({ chatId }: { chatId: string }) {
 }
 
 export function ArtifactPanel() {
+  const { relativeTime } = useDates()
   const width = useStore((s) => s.artifactPanelWidth)
   const setWidth = useStore((s) => s.setArtifactPanelWidth)
   const sidebarWidth = useStore((s) => s.sidebarWidth)

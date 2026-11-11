@@ -3,12 +3,14 @@ import { Copy, Plus, Trash2, UserPlus, Users, X } from 'lucide-react'
 import type { AdminUserInfo, GroupInfo, UserInfo } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
+import { useDates } from '../lib/dates'
 
 const btn = 'inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1 text-sm hover:border-accent hover:text-accent disabled:opacity-40'
 const input = 'rounded-md border border-line bg-paper px-2 py-1 text-sm outline-none focus:border-accent'
 
 /** Server administration for admins: people, invites, groups. Talks to the server through the app's session. */
 export function AdminPanel() {
+  const dates = useDates()
   const me = useStore((s) => s.syncStatus?.user)
   const setError = useStore((s) => s.setError)
   const setNotice = useStore((s) => s.setNotice)
@@ -89,7 +91,7 @@ export function AdminPanel() {
                   {u.disabled && <span className="ml-2 rounded bg-line px-1.5 text-[10px] uppercase text-muted">disabled</span>}
                 </div>
                 <div className="truncate text-xs text-muted">
-                  {u.email} · last sign-in {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString() : 'never'}
+                  {u.email} · last sign-in {u.lastLoginAt ? dates.date(u.lastLoginAt) : 'never'}
                 </div>
               </div>
               <select

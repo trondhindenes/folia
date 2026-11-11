@@ -299,6 +299,16 @@ export interface ClaudeCliInfo {
   problem: string | null
 }
 
+/** How a calendar date is written. 'friendly' gives recent moments as an age ("5m ago"). */
+export type DateFormat = 'system' | 'iso8601' | 'us' | 'eu' | 'dot' | 'friendly'
+export type ClockFormat = 'system' | '24h' | '12h'
+
+/** How dates and times are shown in the app. 'system' follows the computer's region settings. */
+export interface DisplaySettings {
+  dateFormat: DateFormat
+  clockFormat: ClockFormat
+}
+
 export interface ReadingSettings {
   /** Key combination that enters and leaves reading mode, e.g. "Tab" or "Ctrl+Shift+R". Empty: none. */
   toggleKey: string
@@ -383,6 +393,7 @@ export interface Settings {
   server: ServerSettings
   assistant: AssistantSettings
   reading: ReadingSettings
+  display: DisplaySettings
   publish: PublishSettings
 }
 
@@ -391,6 +402,7 @@ export interface SettingsPatch {
   server?: Partial<ServerSettings>
   assistant?: AssistantSettingsPatch
   reading?: Partial<ReadingSettings>
+  display?: Partial<DisplaySettings>
   publish?: PublishSettingsPatch
 }
 
