@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, FolderPlus, MessageSquarePlus, Search, Settings, Settings2, Trash2, Users } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, FolderPlus, MessageSquarePlus, Search, Settings, Settings2, Trash2, Users } from 'lucide-react'
 import { tagLabel, type Chat, type Topic } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { cx } from '../lib/format'
@@ -8,6 +8,24 @@ import { clampSidebarWidth, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_WIDTH_KEY } from '../
 import { useResizable } from '../lib/resizable'
 import { ResizeHandle } from './ResizeHandle'
 import { TopicDialog } from './TopicDialog'
+
+/** Which topics the sidebar lists. Archived ones are out of the way unless asked for. */
+type TopicView = 'open' | 'archived' | 'all'
+const TOPIC_VIEW_KEY = 'sidebarTopicView'
+const TOPIC_VIEWS: { id: TopicView; label: string; title: string }[] = [
+  { id: 'open', label: 'Open', title: 'Topics that are not archived' },
+  { id: 'archived', label: 'Archived', title: 'Only archived topics' },
+  { id: 'all', label: 'All', title: 'Open and archived topics' }
+]
+
+function readTopicView(): TopicView {
+  try {
+    const v = localStorage.getItem(TOPIC_VIEW_KEY)
+    return v === 'archived' || v === 'all' ? v : 'open'
+  } catch {
+    return 'open'
+  }
+}
 
 export function Sidebar() {
   const { relativeTime } = useDates()
@@ -23,6 +41,16 @@ export function Sidebar() {
   const searchStatus = useStore((s) => s.searchStatus)
   const [filter, setFilter] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const updateTopic = useStore((s) => s.updateTopic)
+  const [topicView, setTopicViewState] = useState<TopicView>(readTopicView)
+  const setTopicView = (v: TopicView) => {
+    setTopicViewState(v)
+    try {
+      localStorage.setItem(TOPIC_VIEW_KEY, v)
+    } catch {
+      // The choice is a convenience; a blocked localStorage is not worth reporting.
+    }
+  }
   const topicDialog = useStore((s) => s.topicDialog)
   const openTopicDialog = useStore((s) => s.openTopicDialog)
   const me = useStore((s) => s.syncStatus?.user?.id)
@@ -39,17 +67,32 @@ export function Sidebar() {
     storageKey: SIDEBAR_WIDTH_KEY
   })
 
-  const q = filter.trim().toLowerCase()
-  const visible = useMemo(
-    () =>
-      chats.filter((c) => {
-        if (!q) return true
-        const tagText = [...c.tags, ...c.inheritedTags].map(tagLabel).join(' ')
-        return c.title.toLowerCase().includes(q) || tagText.toLowerCase().includes(q)
-      }),
-    [chats, q]
+  // With nothing archived there is nothing to choose between, so the switch is not shown and
+  // a remembered "Archived" must not leave the sidebar empty.
+  const anyArchived = topics.some((t) => t.archivedAt)
+  const mode: TopicView = anyArchived ? topicView : 'open'
+  const shownTopics = useMemo(
+    () => topics.filter((t) => (mode === 'all' ? true : mode === 'archived' ? !!t.archivedAt : !t.archivedAt)),
+    [topics, mode]
   )
+  // Chats outside any topic, and chats shared by others, cannot be archived: they belong to "open".
+  const showLoose = mode !== 'archived'
+
+  const q = filter.trim().toLowerCase()
   const isFromOthers = (c: Chat) => !!c.sharedAt && !!c.sharing?.ownerId && c.sharing.ownerId !== me
+  // The filter narrows what the view shows; it never reaches into topics the view has hidden.
+  const visible = useMemo(() => {
+    const shownIds = new Set(shownTopics.map((t) => t.id))
+    const known = new Set(topics.map((t) => t.id))
+    return chats.filter((c) => {
+      // Chats from others are listed under "Shared with me" whatever topic they are filed in.
+      const loose = isFromOthers(c) || c.topicId === null || !known.has(c.topicId)
+      if (loose ? !showLoose : !shownIds.has(c.topicId!)) return false
+      if (!q) return true
+      const tagText = [...c.tags, ...c.inheritedTags].map(tagLabel).join(' ')
+      return c.title.toLowerCase().includes(q) || tagText.toLowerCase().includes(q)
+    })
+  }, [chats, q, shownTopics, topics, showLoose, me])
   const fromOthers = useMemo(() => visible.filter(isFromOthers), [visible, me])
   const byTopic = useMemo(() => {
     const m = new Map<string | null, Chat[]>()
@@ -106,12 +149,27 @@ export function Sidebar() {
             {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
             <span className="truncate">{topic ? topic.name : 'No topic'}</span>
           </button>
+          {topic?.archivedAt && (
+            <span className="flex shrink-0" title="Archived">
+              <Archive size={11} className="text-muted/70" />
+            </span>
+          )}
           <span className="ml-1 text-[10px] text-muted/70">{list.length}</span>
           <span className="flex-1" />
+          {/* Faded rather than hidden, so the row never changes shape under the pointer. */}
+          {topic && (
+            <button
+              onClick={() => void updateTopic(topic.id, { archived: !topic.archivedAt })}
+              className="text-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+              title={topic.archivedAt ? 'Restore this topic to the open list' : 'Archive this topic: hide it and its chats from the sidebar'}
+            >
+              {topic.archivedAt ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+            </button>
+          )}
           {topic && (
             <button
               onClick={() => openTopicDialog(topic.id)}
-              className="hidden text-muted hover:text-ink group-hover:block"
+              className="text-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
               title="Topic settings"
             >
               <Settings2 size={13} />
@@ -119,7 +177,7 @@ export function Sidebar() {
           )}
           <button
             onClick={() => newChat(topic?.id ?? null)}
-            className="hidden text-muted hover:text-ink group-hover:block"
+            className="text-muted opacity-0 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
             title="New chat here"
           >
             <MessageSquarePlus size={13} />
@@ -161,6 +219,22 @@ export function Sidebar() {
           <FolderPlus size={16} />
         </button>
       </div>
+      {anyArchived && (
+        <div className="no-drag px-3 pb-2">
+          <div className="flex rounded-md border border-line bg-panel p-0.5 text-[11px]">
+            {TOPIC_VIEWS.map((v) => (
+              <button
+                key={v.id}
+                onClick={() => setTopicView(v.id)}
+                title={v.title}
+                className={cx('flex-1 rounded px-2 py-0.5', mode === v.id ? 'bg-ink text-white' : 'text-muted hover:text-ink')}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="scroll-thin no-drag flex-1 overflow-y-auto px-2 pb-3">
         {fromOthers.length > 0 && (
           <div className="mb-2">
@@ -174,8 +248,9 @@ export function Sidebar() {
             {!collapsed.__shared && <div className="space-y-0.5">{fromOthers.map((c) => <ChatRow key={c.id} chat={c} />)}</div>}
           </div>
         )}
-        {topics.map((t) => <Section key={t.id} topic={t} list={byTopic.get(t.id) ?? []} />)}
-        <Section topic={null} list={byTopic.get(null) ?? []} />
+        {shownTopics.map((t) => <Section key={t.id} topic={t} list={byTopic.get(t.id) ?? []} />)}
+        {showLoose && <Section topic={null} list={byTopic.get(null) ?? []} />}
+        {mode === 'archived' && shownTopics.length === 0 && <div className="px-2 py-1 text-xs text-muted/70">No archived topics.</div>}
       </div>
       <div className="no-drag flex items-center gap-1 border-t border-line px-3 py-2">
         <button

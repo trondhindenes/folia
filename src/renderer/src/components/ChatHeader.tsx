@@ -25,10 +25,13 @@ export function ChatHeader({ chat }: { chat: Chat }) {
 
   /** With a custom endpoint the tier label alone hides which model actually answers. */
   const SLOT: Record<ModelId, keyof BackendModelMap> = {
+    'claude-fable-5-2': 'fable',
     'claude-fable-5-1': 'fable',
     'claude-opus-5-5': 'opus',
     'claude-opus-5': 'opus',
+    'claude-sonnet-5-5': 'sonnet',
     'claude-sonnet-5': 'sonnet',
+    'claude-haiku-5-5': 'haiku',
     'claude-haiku-4-5': 'haiku'
   }
   const mapped = (id: ModelId): string => (backend?.enabled ? backend.models[SLOT[id]].trim() : '')

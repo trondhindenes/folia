@@ -2,7 +2,15 @@ import type { AdminUserInfo, ChatAccess, DirectoryResponse, Grant, GroupInfo, In
 // Domain model shared between main, preload and renderer.
 // This is also the contract the future server API will expose.
 
-export type ModelId = 'claude-fable-5-1' | 'claude-opus-5-5' | 'claude-opus-5' | 'claude-sonnet-5' | 'claude-haiku-4-5'
+export type ModelId =
+  | 'claude-fable-5-2'
+  | 'claude-fable-5-1'
+  | 'claude-opus-5-5'
+  | 'claude-opus-5'
+  | 'claude-sonnet-5-5'
+  | 'claude-sonnet-5'
+  | 'claude-haiku-5-5'
+  | 'claude-haiku-4-5'
 
 export interface ModelInfo {
   id: ModelId
@@ -11,11 +19,15 @@ export interface ModelInfo {
 }
 
 export const MODELS: ModelInfo[] = [
-  { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Deepest reasoning; slower and about twice the price of Opus' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', description: 'Deepest reasoning; slower and pricier than Opus' },
   { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Long-running agentic and knowledge work; the default' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', description: 'Fast and capable' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', description: 'Fastest, cheapest' },
+  // Older models stay selectable so chats that use them keep working.
+  { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Previous Fable, still available' },
   { id: 'claude-opus-5', label: 'Opus 5', description: 'Previous Opus, still available' },
-  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Fast and capable' },
-  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Fastest, cheapest' }
+  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Previous Sonnet, still available' },
+  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Previous Haiku, still available' }
 ]
 
 export const DEFAULT_MODEL: ModelId = 'claude-opus-5-5'
@@ -60,6 +72,11 @@ export interface Topic {
   /** Who Share hands chats in this topic to. Null means use the server default from Settings. */
   defaultShareWith: Grant[] | null
   tags: Tag[]
+  /**
+   * Set while the topic is archived. Archiving is only about clutter: the topic and its chats
+   * leave the sidebar's default view, and everything else (search, sharing) carries on as before.
+   */
+  archivedAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -489,6 +506,7 @@ export interface UpdateTopicInput {
   systemPrompt?: string
   defaultShareWith?: Grant[] | null
   tags?: Tag[]
+  archived?: boolean
 }
 
 export interface SendMessageInput {

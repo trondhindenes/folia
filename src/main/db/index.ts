@@ -133,7 +133,9 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL,
     UNIQUE (chat_id, kind, path)
   );
-  `
+  `,
+  // Archiving only takes a topic, and the chats in it, out of the sidebar's default view.
+  `ALTER TABLE topics ADD COLUMN archived_at TEXT;`
 ]
 
 export function openDb(): Db {

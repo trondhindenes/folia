@@ -9,6 +9,7 @@ interface Row {
   description: string
   system_prompt: string
   default_share_with: string | null
+  archived_at: string | null
   created_at: string
   updated_at: string
 }
@@ -21,6 +22,7 @@ function toTopic(db: Db, r: Row): Topic {
     systemPrompt: r.system_prompt ?? '',
     defaultShareWith: r.default_share_with ? (JSON.parse(r.default_share_with) as Grant[]) : null,
     tags: getTags(db, 'topic', r.id),
+    archivedAt: r.archived_at ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at
   }
@@ -50,11 +52,14 @@ export function updateTopic(db: Db, id: string, input: UpdateTopicInput): Topic 
   const existing = getTopic(db, id)
   if (!existing) throw new Error(`Topic ${id} not found`)
   const shareWith = input.defaultShareWith === undefined ? existing.defaultShareWith : input.defaultShareWith
-  db.prepare('UPDATE topics SET name = ?, description = ?, system_prompt = ?, default_share_with = ?, updated_at = ? WHERE id = ?').run(
+  // Archiving again keeps the original date; restoring clears it.
+  const archivedAt = input.archived === undefined ? existing.archivedAt : input.archived ? (existing.archivedAt ?? now()) : null
+  db.prepare('UPDATE topics SET name = ?, description = ?, system_prompt = ?, default_share_with = ?, archived_at = ?, updated_at = ? WHERE id = ?').run(
     input.name?.trim() || existing.name,
     input.description ?? existing.description,
     input.systemPrompt ?? existing.systemPrompt,
     shareWith ? JSON.stringify(shareWith) : null,
+    archivedAt,
     now(),
     id
   )

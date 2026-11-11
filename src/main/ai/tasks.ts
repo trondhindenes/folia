@@ -3,7 +3,7 @@ import type { ChatProvider } from './provider'
 
 export async function generateTitle(provider: ChatProvider, userText: string, assistantText: string): Promise<string> {
   const title = await provider.complete({
-    model: 'claude-haiku-4-5',
+    model: 'claude-haiku-5-5',
     system:
       'You name chat conversations. Reply with only a title of at most 6 words, no quotes, no trailing punctuation.',
     prompt: `User:\n${userText.slice(0, 2000)}\n\nAssistant:\n${assistantText.slice(0, 2000)}`
