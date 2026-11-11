@@ -2,15 +2,13 @@
 // computer. Local only, like bookmarks - nothing here is published to the sync server,
 // because neither a local path nor another chat's id means anything on someone else's machine.
 import { randomUUID } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { statSync } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
 import type { Reference, ReferenceSource } from '@ai-chat-tool/protocol'
 import { now, type Db } from '../db'
+import { checkReadable, pageOf, renderDocument, renderText, searchIn, type DocumentText, type PageOptions, type RenderedDocument } from '../documents'
 import { listArtifacts, readArtifact } from './artifacts'
-
-/** Files above this are refused at add time: they belong in the chat, not in a turn's context. */
-export const MAX_REFERENCE_BYTES = 512 * 1024
 
 interface Row {
   id: string
@@ -34,7 +32,7 @@ const refKey = (s: ReferenceSource): string =>
   s.kind === 'artifact' ? `artifact:${s.chatId}/${s.name}` : `file:${s.path}`
 
 /** Shorten a path for display the way a shell prompt would. */
-function displayPath(p: string): string {
+export function displayPath(p: string): string {
   const home = homedir()
   return p.startsWith(home + '/') ? '~' + p.slice(home.length) : p
 }
@@ -129,11 +127,8 @@ function existing(db: Db, chatId: string, source: ReferenceSource): Reference | 
 
 export function addFileReference(db: Db, chatId: string, path: string): Reference {
   if (!isAbsolute(path)) throw new Error('A referenced file needs an absolute path')
-  const stat = statSync(path)
-  if (!stat.isFile()) throw new Error(`${basename(path)} is not a file`)
-  if (stat.size > MAX_REFERENCE_BYTES)
-    throw new Error(`${basename(path)} is larger than ${Math.round(MAX_REFERENCE_BYTES / 1024)} KB`)
-  if (isBinary(readFileSync(path))) throw new Error(`${basename(path)} does not look like a text document`)
+  // Size and format are checked here so a file that can never be read is refused when added.
+  checkReadable(path)
   const source: ReferenceSource = { kind: 'file', path }
   return existing(db, chatId, source) ?? insert(db, chatId, source, uniqueLabel(db, chatId, basename(path), basename(dirname(path))))
 }
@@ -151,18 +146,22 @@ export function removeReference(db: Db, chatId: string, id: string): void {
   db.prepare('DELETE FROM chat_refs WHERE chat_id = ? AND id = ?').run(chatId, id)
 }
 
-/** A NUL byte early in the file is the usual cheap signal that this is not text. */
-function isBinary(buf: Buffer): boolean {
-  return buf.subarray(0, 8192).includes(0)
+/** The chat's reference to this exact path, if it has one. */
+export function findFileReference(db: Db, chatId: string, path: string): Reference | null {
+  return existing(db, chatId, { kind: 'file', path })
 }
 
-export type ReferenceContent = { ok: true; text: string } | { ok: false; error: string }
+export type ReferenceContent = DocumentText
 
 /**
- * Read one of the chat's references by label. Only labels already stored on this chat resolve,
- * so the assistant can name a document but can never name a path.
+ * Resolve one of the chat's references by label. Only labels already stored on this chat
+ * resolve, so the assistant can name a document but can never name a path.
  */
-export function readReference(db: Db, chatId: string, label: string): ReferenceContent {
+async function openReference(
+  db: Db,
+  chatId: string,
+  label: string
+): Promise<{ ok: true; label: string; doc: RenderedDocument } | { ok: false; error: string }> {
   const rows = db.prepare('SELECT * FROM chat_refs WHERE chat_id = ?').all(chatId) as Row[]
   const row = rows.find((r) => r.label.toLowerCase() === label.trim().toLowerCase())
   if (!row) {
@@ -173,16 +172,27 @@ export function readReference(db: Db, chatId: string, label: string): ReferenceC
   if (source.kind === 'artifact') {
     const artifact = readArtifact(db, source.chatId, source.name)
     if (!artifact) return { ok: false, error: `${row.label} is no longer available; the source chat or artifact was deleted.` }
-    return { ok: true, text: artifact.content }
+    return { ok: true, label: row.label, doc: renderText(artifact.content) }
   }
   try {
-    const stat = statSync(source.path)
-    if (stat.size > MAX_REFERENCE_BYTES)
-      return { ok: false, error: `${row.label} has grown past ${Math.round(MAX_REFERENCE_BYTES / 1024)} KB and was not read.` }
-    const buf = readFileSync(source.path)
-    if (isBinary(buf)) return { ok: false, error: `${row.label} is not a text document.` }
-    return { ok: true, text: buf.toString('utf8') }
+    statSync(source.path)
   } catch {
     return { ok: false, error: `${row.label} could not be read; the file may have been moved or deleted.` }
   }
+  try {
+    return { ok: true, label: row.label, doc: await renderDocument(source.path) }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message }
+  }
+}
+
+/** One page of a reference; Word and Excel files are converted to text on the way. */
+export async function readReference(db: Db, chatId: string, label: string, opts: PageOptions = {}): Promise<ReferenceContent> {
+  const opened = await openReference(db, chatId, label)
+  return opened.ok ? pageOf(opened.doc, opened.label, opts) : opened
+}
+
+export async function searchReference(db: Db, chatId: string, label: string, query: string, sheet?: string): Promise<ReferenceContent> {
+  const opened = await openReference(db, chatId, label)
+  return opened.ok ? searchIn(opened.doc, opened.label, query, sheet) : opened
 }

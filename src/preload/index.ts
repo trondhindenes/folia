@@ -21,6 +21,7 @@ const api: Api = {
   claudeSessions: ns('claudeSessions', ['list', 'import']),
   bookmarks: ns('bookmarks', ['list', 'toggle', 'clear']),
   references: ns('references', ['list', 'addFiles', 'addArtifact', 'remove']),
+  approvals: ns('approvals', ['list', 'respond', 'grants', 'revoke']),
   publish: ns('publish', ['targets', 'links', 'push', 'update', 'link', 'refresh', 'resolveTarget', 'unlink', 'check', 'signIn', 'cancelSignIn', 'signOut']),
   artifacts: ns('artifacts', ['list', 'read', 'write', 'remove', 'revealInFinder'])
 }

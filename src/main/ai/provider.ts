@@ -12,7 +12,29 @@ export interface ArtifactBridge {
  */
 export interface ReferenceBridge {
   list(): { label: string; origin: string; available: boolean }[]
-  read(label: string): { ok: true; text: string } | { ok: false; error: string }
+  read(label: string, opts?: ReadOptions): Promise<ReadResult>
+  search(label: string, query: string, sheet?: string): Promise<ReadResult>
+}
+
+/** Long documents come back a page at a time; `offset` is a 1-based line number. */
+export interface ReadOptions {
+  sheet?: string
+  offset?: number
+  limit?: number
+}
+
+export type ReadResult = { ok: true; text: string } | { ok: false; error: string }
+
+/**
+ * Files on this computer, named by path. A path is only a request: whoever implements the
+ * bridge decides whether the file may be read, which for the app means asking the user the
+ * first time. A refusal comes back as an error result, never as an exception.
+ */
+export interface FileBridge {
+  /** Every file under a folder, subfolders included. */
+  list(path: string): Promise<ReadResult>
+  read(path: string, opts?: ReadOptions): Promise<ReadResult>
+  search(path: string, query: string, sheet?: string): Promise<ReadResult>
 }
 
 export interface TurnInput {
@@ -35,6 +57,7 @@ export interface TurnInput {
   webAccess?: boolean
   artifacts: ArtifactBridge
   references: ReferenceBridge
+  files: FileBridge
   signal: AbortSignal
 }
 

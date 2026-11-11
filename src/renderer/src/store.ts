@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_WIDTH_KEY } from './lib/layout'
 import { readWidth } from './lib/resizable'
-import type { ArtifactLink, PublishTarget, QueuedPrompt } from '@ai-chat-tool/protocol'
+import type { ApprovalDecision, ArtifactLink, FileApproval, FileGrant, PublishTarget, QueuedPrompt } from '@ai-chat-tool/protocol'
 import type { Artifact, AssistantSettings, Bookmark, BookmarkTarget, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, Reference, SearchSettings, SearchStatus, ServerSettings, Settings, SettingsPatch, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
 
 /** Unsent composer content for a chat, kept in memory so it survives view and chat switches. */
@@ -25,6 +25,10 @@ interface State {
   references: Record<string, Reference[]>
   /** Where each chat's artifacts have been pushed, local only. */
   links: Record<string, ArtifactLink[]>
+  /** Files the assistant is waiting for permission to read, per chat. Main owns them. */
+  approvals: Record<string, FileApproval[]>
+  /** Files and folders the assistant may read without asking, per chat, local only. */
+  grants: Record<string, FileGrant[]>
   /** Unsent composer content per chat, in memory only. */
   drafts: Record<string, Draft>
   /** Prompts waiting behind a running reply, per chat. Main owns them; this mirrors its events. */
@@ -65,6 +69,10 @@ interface State {
   retryMessage(messageId: string): Promise<void>
   /** Drop a prompt that is still waiting to run. */
   dequeuePrompt(chatId: string, id: string): Promise<void>
+  /** Answer the assistant's request to read a file. */
+  respondApproval(id: string, decision: ApprovalDecision): Promise<void>
+  loadGrants(chatId: string): Promise<void>
+  revokeGrant(chatId: string, grantId: string): Promise<void>
   cancel(): Promise<void>
   updateChat(id: string, input: { title?: string; topicId?: string | null; model?: ModelId; tags?: Tag[] }): Promise<void>
   removeChat(id: string): Promise<void>
@@ -138,6 +146,8 @@ export const useStore = create<State>((set, get) => ({
   links: {},
   drafts: {},
   queued: {},
+  approvals: {},
+  grants: {},
   referencePicker: null,
   artifactPanelOpen: true,
   sidebarWidth: readWidth(SIDEBAR_WIDTH_KEY, SIDEBAR_DEFAULT_WIDTH),
@@ -200,6 +210,12 @@ export const useStore = create<State>((set, get) => ({
     window.events.on('queue:changed', ({ chatId, queued }) => {
       set((s) => ({ queued: { ...s.queued, [chatId]: queued } }))
     })
+    window.events.on('approvals:changed', ({ chatId, pending }) => {
+      set((s) => ({ approvals: { ...s.approvals, [chatId]: pending } }))
+    })
+    window.events.on('grants:changed', ({ chatId }) => {
+      void get().loadGrants(chatId)
+    })
     window.events.on('chats:reloaded', ({ chats, topics }) => {
       set({ chats, topics })
       void window.api.settings.get().then((settings) => set({ settings }))
@@ -231,14 +247,16 @@ export const useStore = create<State>((set, get) => ({
       const msgs = await window.api.chats.messages(id)
       set((s) => ({ messages: { ...s.messages, [id]: msgs } }))
     }
-    const [, , , , queued] = await Promise.all([
+    const [, , , , , queued, pending] = await Promise.all([
       get().loadArtifacts(id),
       get().loadBookmarks(id),
       get().loadReferences(id),
       get().loadLinks(id),
-      window.api.chats.queue(id)
+      get().loadGrants(id),
+      window.api.chats.queue(id),
+      window.api.approvals.list(id)
     ])
-    set((s) => ({ queued: { ...s.queued, [id]: queued } }))
+    set((s) => ({ queued: { ...s.queued, [id]: queued }, approvals: { ...s.approvals, [id]: pending } }))
   },
 
   async newChat(topicId = null) {
@@ -259,6 +277,19 @@ export const useStore = create<State>((set, get) => ({
 
   async dequeuePrompt(chatId, id) {
     await window.api.chats.dequeue(chatId, id)
+  },
+
+  async respondApproval(id, decision) {
+    await window.api.approvals.respond(id, decision)
+  },
+
+  async loadGrants(chatId) {
+    const list = await window.api.approvals.grants(chatId)
+    set((s) => ({ grants: { ...s.grants, [chatId]: list } }))
+  },
+
+  async revokeGrant(chatId, grantId) {
+    await window.api.approvals.revoke(chatId, grantId)
   },
 
   async retryMessage(messageId) {

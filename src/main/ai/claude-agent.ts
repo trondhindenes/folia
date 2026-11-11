@@ -1,7 +1,7 @@
 import { createSdkMcpServer, query, tool, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { BackendModelMap, BackendSettings, ImageAttachment, Message, ModelId } from '@ai-chat-tool/protocol'
-import type { ArtifactBridge, ChatProvider, CompletionInput, ReferenceBridge, TurnEvents, TurnInput, TurnResult } from './provider'
+import type { ArtifactBridge, ChatProvider, CompletionInput, FileBridge, ReadResult, ReferenceBridge, TurnEvents, TurnInput, TurnResult } from './provider'
 
 const SYSTEM_PROMPT = `You are the assistant inside a personal desktop research client.
 Each conversation is a "chat" that can hold markdown artifacts (documents that live alongside the chat).
@@ -20,6 +20,10 @@ const GROUP_NOTE = `## Shared chat
 
 Several people take part in this chat. Each user turn starts with the author's name followed by a colon. Address the person who asked the latest question, and use the names when referring to what others said.`
 
+const FILES_NOTE = `## Files on the user's computer
+
+When the user points you to a file by its path, open it with read_file, or look for something in it with search_file. Text files, Word documents (.docx) and Excel workbooks (.xlsx, .xls) work; long ones come back a page at a time. When they point you to a folder, list_folder shows the files in it and its subfolders. The user is asked for permission the first time you open a file or folder, and may allow a whole folder at once, so only ask for what they have named, and never guess at paths.`
+
 /**
  * The manifest names the documents but never carries their content: the model reads what it
  * needs through read_reference, so a large doc costs nothing on turns that do not touch it.
@@ -28,7 +32,7 @@ function referenceNote(refs: { label: string; origin: string; available: boolean
   const lines = refs.map((r) => `- ${r.label} — ${r.origin}${r.available ? '' : ' (currently unavailable)'}`)
   return `## Reference documents
 
-The user has attached documents from outside this chat as context. They are not part of this chat and you cannot change them; read them with read_reference when they bear on the question, and say which one you used.
+The user has attached documents from outside this chat as context. They are not part of this chat and you cannot change them; read them with read_reference when they bear on the question, and say which one you used. Long ones come back a page at a time; search_reference finds a specific part.
 
 ${lines.join('\n')}`
 }
@@ -39,7 +43,7 @@ function systemPromptFor(
   web: boolean,
   refs: { label: string; origin: string; available: boolean }[] = []
 ): string {
-  const parts = [SYSTEM_PROMPT]
+  const parts = [SYSTEM_PROMPT, FILES_NOTE]
   if (web) parts.push(WEB_NOTE)
   if (group) parts.push(GROUP_NOTE)
   if (refs.length) parts.push(referenceNote(refs))
@@ -50,6 +54,18 @@ function systemPromptFor(
 
 function attributed(author: string | undefined, text: string): string {
   return author ? `${author}: ${text}` : text
+}
+
+const PAGING = {
+  sheet: z.string().optional().describe('For a workbook: only this sheet, by name'),
+  offset: z.number().int().min(1).optional().describe('Line number to start from, as given by a previous read or a search'),
+  limit: z.number().int().min(1).optional().describe('Most lines to return')
+}
+
+function toolResult(result: ReadResult) {
+  return result.ok
+    ? { content: [{ type: 'text' as const, text: result.text }] }
+    : { content: [{ type: 'text' as const, text: result.error }], isError: true }
 }
 
 function artifactServer(bridge: ArtifactBridge, onWritten: (name: string) => void) {
@@ -123,13 +139,48 @@ function referenceServer(bridge: ReferenceBridge) {
       ),
       tool(
         'read_reference',
-        'Read the full current content of one reference document by its name, as shown by list_references.',
-        { name: z.string().describe('The reference name, e.g. summary.md') },
-        async ({ name }) => {
-          const result = bridge.read(name)
-          if (!result.ok) return { content: [{ type: 'text', text: result.error }], isError: true }
-          return { content: [{ type: 'text', text: result.text }] }
-        }
+        'Read the current content of one reference document by its name, as shown by list_references. Word and Excel files are returned as text. A long document comes back one page at a time, with the line number to continue from.',
+        { name: z.string().describe('The reference name, e.g. summary.md'), ...PAGING },
+        async ({ name, sheet, offset, limit }) => toolResult(await bridge.read(name, { sheet, offset, limit }))
+      ),
+      tool(
+        'search_reference',
+        'Find the lines of one reference document that contain some text, ignoring case. Returns line numbers to pass to read_reference as offset.',
+        { name: z.string().describe('The reference name, e.g. summary.md'), query: z.string().describe('Text to look for'), sheet: PAGING.sheet },
+        async ({ name, query, sheet }) => toolResult(await bridge.search(name, query, sheet))
+      )
+    ]
+  })
+}
+
+/**
+ * Files are named by path, so unlike references the model can ask for anything. The bridge is
+ * what stands between that and the disk: it asks the user before a file is read the first time.
+ */
+function fileServer(bridge: FileBridge) {
+  const path = z.string().describe('Absolute path of the file, e.g. /Users/me/Documents/quote.xlsx')
+  return createSdkMcpServer({
+    name: 'files',
+    version: '1.0.0',
+    alwaysLoad: true,
+    tools: [
+      tool(
+        'list_folder',
+        "List the files in a folder on the user's computer that they have pointed you to, including its subfolders, with their sizes. The user is asked for permission the first time. The paths returned can be passed to read_file.",
+        { path: z.string().describe('Absolute path of the folder, e.g. /Users/me/Documents/quotes') },
+        async ({ path }) => toolResult(await bridge.list(path))
+      ),
+      tool(
+        'read_file',
+        "Read a file on the user's computer that they have pointed you to: a text file, a Word document (.docx) or an Excel workbook (.xlsx, .xls). The user is asked for permission the first time. A workbook is returned as tab-separated rows per sheet, starting with a list of its sheets. A long file comes back one page at a time, with the line number to continue from.",
+        { path, ...PAGING },
+        async ({ path, sheet, offset, limit }) => toolResult(await bridge.read(path, { sheet, offset, limit }))
+      ),
+      tool(
+        'search_file',
+        "Find the lines of a file on the user's computer that contain some text, ignoring case. Same files and permission as read_file. Returns line numbers to pass to read_file as offset.",
+        { path, query: z.string().describe('Text to look for'), sheet: PAGING.sheet },
+        async ({ path, query, sheet }) => toolResult(await bridge.search(path, query, sheet))
       )
     ]
   })
@@ -247,7 +298,8 @@ async function run(prompt: Prompt, options: Options, events: Partial<TurnEvents>
       for (const block of m.message.content) {
         if (block.type === 'tool_use') {
           const input = block.input as Record<string, unknown>
-          const detail = String(input.query ?? input.url ?? input.name ?? '')
+          // Our own tools are named for the document they touch; the web tools for what they look up.
+          const detail = String(block.name.startsWith('mcp__') ? (input.name ?? input.path ?? '') : (input.query ?? input.url ?? ''))
           events.onToolUse?.(block.name, detail)
         } else if (block.type === 'text' && block.text) {
           committed = joinBlocks(committed, block.text)
@@ -316,12 +368,22 @@ export class ClaudeAgentProvider implements ChatProvider {
       // Only our MCP servers: without this the CLI also loads the user's claude.ai connectors.
       strictMcpConfig: true,
       tools: input.webAccess ? ['WebSearch', 'WebFetch'] : [],
-      mcpServers: { artifacts: server, ...(refs.length ? { references: referenceServer(input.references) } : {}) },
+      mcpServers: {
+        artifacts: server,
+        files: fileServer(input.files),
+        ...(refs.length ? { references: referenceServer(input.references) } : {})
+      },
       allowedTools: [
         'mcp__artifacts__list_artifacts',
         'mcp__artifacts__read_artifact',
         'mcp__artifacts__write_artifact',
-        ...(refs.length ? ['mcp__references__list_references', 'mcp__references__read_reference'] : []),
+        // Allowed outright because the permission that matters is asked per file, by the bridge.
+        'mcp__files__list_folder',
+        'mcp__files__read_file',
+        'mcp__files__search_file',
+        ...(refs.length
+          ? ['mcp__references__list_references', 'mcp__references__read_reference', 'mcp__references__search_reference']
+          : []),
         ...(input.webAccess ? ['WebSearch', 'WebFetch'] : [])
       ],
       permissionMode: 'dontAsk',

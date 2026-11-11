@@ -498,6 +498,46 @@ export interface QueuedPrompt {
   images: number
 }
 
+/**
+ * The assistant asked to read a file, or to list a folder, that it was given a path to, and the
+ * reply is waiting on the person's answer. Lives in the main process only, like queued prompts:
+ * it is never stored or synced, and it is answered "no" when the reply is stopped or the app quits.
+ */
+export interface FileApproval {
+  id: string
+  chatId: string
+  /** The reply that is waiting. */
+  messageId: string
+  /** What was asked for: one file to read, or a folder to list. */
+  kind: 'file' | 'folder'
+  path: string
+  name: string
+  /** The folder a grant for "the whole folder" would cover, shortened for display. */
+  folder: string
+  /** False when that folder is too broad to hand over in one click (the home folder, the disk). */
+  folderOffered: boolean
+  /** Bytes, for a file. */
+  size: number
+}
+
+/** The person's answer: this file only, everything in the folder and below, or no. */
+export type ApprovalDecision = 'file' | 'folder' | 'deny'
+
+/**
+ * A file or folder the person has allowed the assistant to read in a chat. Permission only: it
+ * is not shown to the assistant and nothing is read until the assistant asks for a path under
+ * it. A folder covers its subfolders and allows listing them. Local to this install, never synced.
+ */
+export interface FileGrant {
+  id: string
+  chatId: string
+  kind: 'file' | 'folder'
+  path: string
+  /** The path shortened for display. */
+  display: string
+  createdAt: string
+}
+
 /** A prompt either started a turn, or went behind the reply already running in that chat. */
 export type SendResult =
   | { status: 'started'; userMessage: Message; assistantMessage: Message }
@@ -620,6 +660,15 @@ export interface Api {
     addArtifact(chatId: string, source: { chatId: string; name: string }): Promise<Reference>
     remove(chatId: string, id: string): Promise<void>
   }
+  /** Files the assistant is waiting for permission to read. */
+  approvals: {
+    list(chatId: string): Promise<FileApproval[]>
+    /** Anything but 'deny' is remembered as a grant on the chat, so it is not asked about again. */
+    respond(id: string, decision: ApprovalDecision): Promise<void>
+    /** What the assistant may already read in this chat without asking. */
+    grants(chatId: string): Promise<FileGrant[]>
+    revoke(chatId: string, grantId: string): Promise<void>
+  }
   publish: {
     /** Every target the configured providers offer, e.g. Outline collections. */
     targets(): Promise<PublishTarget[]>
@@ -671,6 +720,8 @@ export interface Events {
   'queue:changed': { chatId: string; queued: QueuedPrompt[] }
   'artifacts:changed': { chatId: string }
   'references:changed': { chatId: string }
+  'approvals:changed': { chatId: string; pending: FileApproval[] }
+  'grants:changed': { chatId: string }
   'links:changed': { chatId: string }
   'publish:deviceCode': DeviceCodePrompt
   'search:status': { status: SearchStatus }

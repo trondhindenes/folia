@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, CloudUpload, ExternalLink, Eye, FilePlus2, FileText, FolderOpen, Link2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { BookOpen, CloudUpload, ExternalLink, Eye, FilePlus2, FileText, Folder, FolderOpen, Link2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import type { ArtifactWithContent } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
@@ -131,6 +131,43 @@ function ContextSection({ chatId, shared }: { chatId: string; shared: boolean })
   )
 }
 
+/**
+ * Files and folders the person has let the assistant read in this chat. Unlike context these are
+ * not announced to the assistant; the list exists so a permission can be seen and taken back.
+ */
+function AllowedSection({ chatId }: { chatId: string }) {
+  const grants = useStore((s) => s.grants[chatId]) ?? []
+  const revokeGrant = useStore((s) => s.revokeGrant)
+  if (grants.length === 0) return null
+
+  return (
+    <div className="border-b border-line px-4 pb-3 pt-3">
+      <div className="mb-2 text-xs font-semibold tracking-wide text-muted">ALLOWED TO READ</div>
+      <ul className="flex flex-col gap-1">
+        {grants.map((g) => (
+          <li key={g.id} className="flex items-center gap-2 text-xs">
+            <span className="flex shrink-0" title={g.kind === 'folder' ? 'A folder: every file in it and its subfolders' : 'A single file'}>
+              {g.kind === 'folder' ? <Folder size={12} className="text-muted" /> : <FileText size={12} className="text-muted" />}
+            </span>
+            <span className="min-w-0 flex-1 truncate" title={g.path}>
+              {g.display}
+            </span>
+            <button
+              onClick={() => void revokeGrant(chatId, g.id)}
+              className="shrink-0 rounded p-0.5 text-muted hover:text-red-600"
+              title="Stop allowing this"
+              aria-label={`Stop allowing ${g.display}`}
+            >
+              <X size={12} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[11px] leading-snug text-muted">The assistant opens these only when a question calls for it, without asking again.</p>
+    </div>
+  )
+}
+
 export function ArtifactPanel() {
   const width = useStore((s) => s.artifactPanelWidth)
   const setWidth = useStore((s) => s.setArtifactPanelWidth)
@@ -238,6 +275,7 @@ export function ArtifactPanel() {
       </div>
 
       <ContextSection chatId={chatId} shared={shared} />
+      <AllowedSection chatId={chatId} />
 
       {doc ? (
         <>

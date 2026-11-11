@@ -121,7 +121,19 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS artifact_links_chat_idx ON artifact_links(chat_id);
   `,
-  `ALTER TABLE artifact_links ADD COLUMN remote_title TEXT NOT NULL DEFAULT '';`
+  `ALTER TABLE artifact_links ADD COLUMN remote_title TEXT NOT NULL DEFAULT '';`,
+  `
+  -- Files and folders the person has allowed the assistant to read in a chat. Permission only:
+  -- unlike chat_refs these are never listed to the model. Local only.
+  CREATE TABLE IF NOT EXISTS chat_file_grants (
+    id TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (chat_id, kind, path)
+  );
+  `
 ]
 
 export function openDb(): Db {

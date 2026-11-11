@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, ArrowDown, FileText, Globe, Loader2, RotateCcw, Search, X } from 'lucide-react'
-import type { Message, QueuedPrompt } from '@ai-chat-tool/protocol'
+import { AlertCircle, ArrowDown, FileQuestion, FileText, Globe, Loader2, RotateCcw, Search, X } from 'lucide-react'
+import type { FileApproval, Message, QueuedPrompt } from '@ai-chat-tool/protocol'
 import { cx } from '../lib/format'
 import { Markdown } from './Markdown'
 import { MessageImages } from './MessageImages'
 import { useStore } from '../store'
 
-export function MessageList({ messages, queued }: { messages: Message[]; queued: QueuedPrompt[] }) {
+export function MessageList({ messages, queued, approvals }: { messages: Message[]; queued: QueuedPrompt[]; approvals: FileApproval[] }) {
   const openArtifact = useStore((s) => s.openArtifact)
   const retryMessage = useStore((s) => s.retryMessage)
   const dequeuePrompt = useStore((s) => s.dequeuePrompt)
+  const respondApproval = useStore((s) => s.respondApproval)
   const activity = useStore((s) => s.activity)
   const scroller = useRef<HTMLDivElement>(null)
   // Follow the stream only while the reader is at the bottom. Scrolling up
@@ -47,7 +48,7 @@ export function MessageList({ messages, queued }: { messages: Message[]; queued:
   useEffect(() => {
     stick.current = true
     scrollToBottom()
-  }, [chatId, messages.length, queued.length])
+  }, [chatId, messages.length, queued.length, approvals.length])
 
   // Streaming content: only follow if still attached.
   useEffect(() => {
@@ -94,10 +95,68 @@ export function MessageList({ messages, queued }: { messages: Message[]; queued:
                 {m.status === 'streaming' && m.meta.remote && (
                   <div className="mt-1 text-[11px] text-muted">Claude is replying to {m.meta.author ?? 'someone else'}…</div>
                 )}
-                {m.status === 'streaming' && activity[m.id] && (
+                {approvals
+                  .filter((a) => a.messageId === m.id)
+                  .map((a) => (
+                    // The reply stands still until this is answered, so it sits where the reply would continue.
+                    <div key={a.id} className="mt-2 max-w-[560px] rounded-lg border border-accent/40 bg-paper px-3.5 py-3">
+                      <div className="flex items-start gap-2.5">
+                        <FileQuestion size={16} className="mt-0.5 shrink-0 text-accent" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13px] font-medium">
+                            {a.kind === 'folder' ? 'Let Claude read this folder?' : 'Let Claude read this file?'}
+                          </div>
+                          <div className="mt-1 break-all text-[13px]" title={a.path}>
+                            {a.kind === 'folder' ? a.folder : a.name}
+                            {a.kind === 'file' && <span className="text-[11px] text-muted"> · {fileSize(a.size)}</span>}
+                          </div>
+                          {a.kind === 'file' && (
+                            <div className="mt-0.5 truncate text-[11px] text-muted" title={a.path}>
+                              {a.folder}
+                            </div>
+                          )}
+                          <div className="mt-1.5 text-[11px] text-muted">
+                            {a.kind === 'folder' || a.folderOffered
+                              ? 'Folder access covers every file in it and its subfolders, and lets Claude see what is there.'
+                              : 'Claude reads it only when it needs to.'}{' '}
+                            It applies to this chat and can be taken back under Allowed to read.
+                          </div>
+                          <div className="mt-2.5 flex flex-wrap gap-2">
+                            {a.kind === 'file' && (
+                              <button
+                                onClick={() => void respondApproval(a.id, 'file')}
+                                className="rounded-md bg-ink px-3 py-1 text-xs font-medium text-white hover:opacity-90"
+                              >
+                                Allow this file
+                              </button>
+                            )}
+                            {(a.kind === 'folder' || a.folderOffered) && (
+                              <button
+                                onClick={() => void respondApproval(a.id, 'folder')}
+                                className={cx(
+                                  'rounded-md px-3 py-1 text-xs font-medium',
+                                  a.kind === 'folder' ? 'bg-ink text-white hover:opacity-90' : 'border border-line bg-panel hover:border-accent hover:text-accent'
+                                )}
+                                title={a.folder}
+                              >
+                                {a.kind === 'folder' ? 'Allow this folder' : 'Allow the whole folder'}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => void respondApproval(a.id, 'deny')}
+                              className="rounded-md border border-line bg-panel px-3 py-1 text-xs font-medium hover:border-accent hover:text-accent"
+                            >
+                              Don't allow
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                {m.status === 'streaming' && activity[m.id] && !approvals.some((a) => a.messageId === m.id) && (
                   // Same icon language as the finished tool chips below, plus a spinner: the cursor pill is hidden meanwhile.
                   <div className="mt-2 flex w-fit max-w-full items-center gap-1.5 rounded-full border border-line bg-paper px-2.5 py-1 text-[11px] text-muted">
-                    {activity[m.id].startsWith('Searching') ? <Search size={11} className="shrink-0" /> : <Globe size={11} className="shrink-0" />}
+                    {activityIcon(activity[m.id])}
                     <span className="max-w-[520px] truncate">{activity[m.id]}</span>
                     <Loader2 size={11} className="shrink-0 animate-spin text-accent" />
                   </div>
@@ -198,6 +257,20 @@ export function MessageList({ messages, queued }: { messages: Message[]; queued:
       )}
     </div>
   )
+}
+
+/** Web lookups get the globe; anything about a document on this computer gets the page. */
+function activityIcon(text: string) {
+  if (text.startsWith('Searching')) return <Search size={11} className="shrink-0" />
+  if (text.startsWith('Reading http')) return <Globe size={11} className="shrink-0" />
+  if (text.startsWith('Waiting')) return <FileQuestion size={11} className="shrink-0" />
+  return text.startsWith('Reading') ? <FileText size={11} className="shrink-0" /> : <Globe size={11} className="shrink-0" />
+}
+
+function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function hostname(url: string): string {
