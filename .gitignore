@@ -6,3 +6,4 @@ dist
 .scratch/
 .env
 .env.*
+*.tsbuildinfo

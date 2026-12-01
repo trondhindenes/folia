@@ -5,6 +5,7 @@
   "description": "Desktop client for AI chats and research",
   "main": "./out/main/index.js",
   "author": "Trond Hindenes",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "predev": "node scripts/dev-app-name.mjs",
