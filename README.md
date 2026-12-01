@@ -3,6 +3,29 @@
 Desktop client for AI chats and research. Electron + React + TypeScript, backed by the
 Claude Agent SDK.
 
+**What it does**
+
+- **Local-first chats with Claude**: signs in with your existing Claude Code login (no API key), and keeps chats in SQLite with artifacts as plain markdown files on your disk.
+- **Artifacts**: the assistant writes and edits markdown documents alongside the chat; you can edit them too.
+- **Topics**: folders of chats with shared tags, a standing system prompt and default sharing.
+- **Research**: web search and fetch with cited sources, image input, and reading your own files (text, `.docx`, Excel) after you approve each file or folder.
+- **Reading mode** with bookmarks, a one-click chat summary, and `/claude-import` to turn a Claude Code session into a chat.
+- **Full-text search** (Cmd+K) over messages and artifacts, using a local Typesense engine.
+
+**Integrations and status**
+
+| | Status |
+| --- | --- |
+| Claude via the Claude Agent SDK and your installed Claude Code CLI | Works |
+| Publish artifacts to Outline | Works |
+| Publish artifacts to OneDrive / SharePoint (Microsoft Graph) | Works, newer and less tested |
+| Search on macOS and Linux | Works |
+| Search on Windows | Not available (no native Typesense build); a Docker workaround is untested |
+| Sharing chats through a self-hosted sync server (Postgres) | Prototype |
+| Server sign-in: password, magic link, trusted proxy | Prototype |
+| Server sign-in: OIDC (Microsoft Entra, Auth0, generic) | Built, not yet tested against real tenants |
+| Packaged app | macOS arm64 only, unsigned; Windows/Linux builds, signing and auto-update are planned |
+
 ![Folia: a chat in a topic, with its research summary open as an artifact](docs/images/screenshot.png)
 
 ## Concepts
