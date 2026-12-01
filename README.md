@@ -134,10 +134,11 @@ artifact toolbar jumps to the file.
   header to start the chat inside that topic. A chat starts as "New chat" and gets a generated
   title after the first exchange, unless you have already renamed it.
 - **Rename**: click the title in the chat header, type, press Enter or click away.
-- **Model**: the dropdown in the header switches between Fable 5.1, Opus 5.5, Opus 5, Sonnet 5
-  and Haiku 4.5 for the next turn onwards. New chats start on Opus 5.5; Fable 5.1 is the deepest
-  reasoner but runs slower and costs more than twice as much per token, so pick it per chat when
-  the problem earns it.
+- **Model**: the dropdown in the header switches between Fable 5.2, Opus 5.5, Sonnet 5.5 and
+  Haiku 5.5 for the next turn onwards; the previous generation (Fable 5.1, Opus 5, Sonnet 5,
+  Haiku 4.5) is listed below them while it is still served. New chats start on Opus 5.5; Fable 5.2
+  is the deepest reasoner but runs slower and costs twice as much per token, so pick it per chat
+  when the problem earns it.
 - **Move to a topic**: the topic dropdown in the header. "No topic" puts it in the unfiled group at
   the bottom of the sidebar.
 - **Delete**: hover a chat in the sidebar and click the trash icon. This removes the chat, its
