@@ -3,6 +3,8 @@
 Desktop client for AI chats and research. Electron + React + TypeScript, backed by the
 Claude Agent SDK.
 
+![Folia: a chat in a topic, with its research summary open as an artifact](docs/images/screenshot.png)
+
 ## Concepts
 
 - **Chat** – a conversation with a title, a model, keyword tags and any number of artifacts.
