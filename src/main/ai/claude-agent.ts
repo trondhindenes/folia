@@ -365,6 +365,7 @@ export class ClaudeAgentProvider implements ChatProvider {
       pathToClaudeCodeExecutable: await this.executable(),
       cwd: input.cwd,
       model: modelName(input.model, backend),
+      ...(input.effort ? { effort: input.effort } : {}),
       env: backendEnv(backend),
       systemPrompt: { type: 'custom', prompt: systemPromptFor(input.instructions, !!input.author, !!input.webAccess, refs) },
       settingSources: [],

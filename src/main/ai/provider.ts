@@ -1,4 +1,4 @@
-import type { ImageAttachment, Message, ModelId } from '@ai-chat-tool/protocol'
+import type { EffortLevel, ImageAttachment, Message, ModelId } from '@ai-chat-tool/protocol'
 
 export interface ArtifactBridge {
   list(): { name: string; updatedAt: string }[]
@@ -42,6 +42,8 @@ export interface TurnInput {
   /** Working directory for the provider session (per chat). */
   cwd: string
   model: ModelId
+  /** Reasoning effort; undefined leaves it to the model. */
+  effort?: EffortLevel
   /** Previous provider session to resume, if any. */
   sessionId: string | null
   /** Full stored history, used to rebuild context when a session can't be resumed. */

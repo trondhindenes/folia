@@ -135,7 +135,9 @@ const MIGRATIONS: string[] = [
   );
   `,
   // Archiving only takes a topic, and the chats in it, out of the sidebar's default view.
-  `ALTER TABLE topics ADD COLUMN archived_at TEXT;`
+  `ALTER TABLE topics ADD COLUMN archived_at TEXT;`,
+  // Per-chat reasoning effort; NULL means the model's default. Local, like the rest of chat settings.
+  `ALTER TABLE chats ADD COLUMN effort TEXT;`
 ]
 
 export function openDb(): Db {

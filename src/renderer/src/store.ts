@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, SIDEBAR_DEFAULT_WIDTH, SIDEBAR_WIDTH_KEY } from './lib/layout'
 import { readWidth } from './lib/resizable'
 import type { ApprovalDecision, ArtifactLink, FileApproval, FileGrant, PublishTarget, QueuedPrompt } from '@ai-chat-tool/protocol'
-import type { Artifact, AssistantSettings, Bookmark, BookmarkTarget, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, Reference, SearchSettings, SearchStatus, ServerSettings, Settings, SettingsPatch, SyncStatus, Tag, Topic, UpdateTopicInput } from '@ai-chat-tool/protocol'
+import type { Artifact, AssistantSettings, Bookmark, BookmarkTarget, Chat, CreateTopicInput, DirectoryResponse, Grant, ImageAttachment, Message, ModelId, Principal, Reference, SearchSettings, SearchStatus, ServerSettings, Settings, SettingsPatch, SyncStatus, Tag, Topic, UpdateChatInput, UpdateTopicInput } from '@ai-chat-tool/protocol'
 
 /** Unsent composer content for a chat, kept in memory so it survives view and chat switches. */
 export interface Draft {
@@ -74,7 +74,7 @@ interface State {
   loadGrants(chatId: string): Promise<void>
   revokeGrant(chatId: string, grantId: string): Promise<void>
   cancel(): Promise<void>
-  updateChat(id: string, input: { title?: string; topicId?: string | null; model?: ModelId; tags?: Tag[] }): Promise<void>
+  updateChat(id: string, input: UpdateChatInput): Promise<void>
   removeChat(id: string): Promise<void>
   summarize(): Promise<void>
   createTopic(input: CreateTopicInput): Promise<Topic>

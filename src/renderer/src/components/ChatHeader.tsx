@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, FileText, Info, PanelRight, ScrollText, Share2, Sparkles, Users } from 'lucide-react'
 import type { BackendModelMap, Chat, ModelId } from '@ai-chat-tool/protocol'
-import { MODELS } from '@ai-chat-tool/protocol'
+import { EFFORT_LEVELS, MODELS, type EffortLevel } from '@ai-chat-tool/protocol'
+
+const effortLabel = (id: EffortLevel): string => EFFORT_LEVELS.find((l) => l.id === id)?.label.toLowerCase() ?? id
 import { useStore } from '../store'
 import { TagEditor } from './TagEditor'
 import { cx } from '../lib/format'
@@ -40,6 +42,7 @@ export function ChatHeader({ chat }: { chat: Chat }) {
   const mine = !sharing?.ownerId || sharing.ownerId === syncStatus?.user?.id
   const sharedWith = sharing?.grants.map((g) => g.label).join(', ')
   const topic = topics.find((t) => t.id === chat.topicId)
+  const modelInfo = MODELS.find((m) => m.id === chat.model)
   const hasInstructions = !!topic?.systemPrompt.trim()
   const [title, setTitle] = useState(chat.title)
   const [showInfo, setShowInfo] = useState(false)
@@ -88,6 +91,27 @@ export function ChatHeader({ chat }: { chat: Chat }) {
               {mapped(m.id) && ` → ${mapped(m.id)}`}
             </option>
           ))}
+        </select>
+        <select
+          value={modelInfo?.defaultEffort ? (chat.effort ?? '') : ''}
+          onChange={(e) => updateChat(chat.id, { effort: (e.target.value || null) as EffortLevel | null })}
+          disabled={!modelInfo?.defaultEffort}
+          className="no-drag rounded-md border border-line bg-paper px-2 py-1 text-xs text-muted outline-none disabled:opacity-50"
+          title={
+            modelInfo?.defaultEffort
+              ? 'Reasoning effort: how much the model thinks before answering. Higher is slower and costs more.'
+              : `${modelInfo?.label ?? 'This model'} has no effort setting`
+          }
+        >
+          <option value="">
+            {modelInfo?.defaultEffort ? `Effort: default (${effortLabel(modelInfo.defaultEffort)})` : 'Effort: n/a'}
+          </option>
+          {modelInfo?.defaultEffort &&
+            EFFORT_LEVELS.map((l) => (
+              <option key={l.id} value={l.id}>
+                Effort: {l.label}
+              </option>
+            ))}
         </select>
         <button
           onClick={() => summarize()}

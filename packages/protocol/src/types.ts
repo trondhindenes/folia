@@ -12,23 +12,42 @@ export type ModelId =
   | 'claude-haiku-5-5'
   | 'claude-haiku-4-5'
 
+/** How much the model reasons before answering. Higher is slower, costs more and is better on hard problems. */
+export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+export const EFFORT_LEVELS: { id: EffortLevel; label: string }[] = [
+  { id: 'low', label: 'Low' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'Extra high' },
+  { id: 'max', label: 'Max' }
+]
+
 export interface ModelInfo {
   id: ModelId
   label: string
   description: string
+  /** What the model uses when no effort is chosen; absent when the model takes no effort setting. */
+  defaultEffort?: EffortLevel
 }
 
 export const MODELS: ModelInfo[] = [
-  { id: 'claude-fable-5-2', label: 'Fable 5.2', description: 'Deepest reasoning; slower and pricier than Opus' },
-  { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Long-running agentic and knowledge work; the default' },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', description: 'Fast and capable' },
-  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', description: 'Fastest, cheapest' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', description: 'Deepest reasoning; slower and pricier than Opus', defaultEffort: 'high' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', description: 'Long-running agentic and knowledge work; the default', defaultEffort: 'medium' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', description: 'Fast and capable', defaultEffort: 'high' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', description: 'Fastest, cheapest', defaultEffort: 'medium' },
   // Older models stay selectable so chats that use them keep working.
-  { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Previous Fable, still available' },
-  { id: 'claude-opus-5', label: 'Opus 5', description: 'Previous Opus, still available' },
-  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Previous Sonnet, still available' },
+  { id: 'claude-fable-5-1', label: 'Fable 5.1', description: 'Previous Fable, still available', defaultEffort: 'high' },
+  { id: 'claude-opus-5', label: 'Opus 5', description: 'Previous Opus, still available', defaultEffort: 'high' },
+  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Previous Sonnet, still available', defaultEffort: 'high' },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Previous Haiku, still available' }
 ]
+
+/** The effort to send for this chat's model, or undefined to leave it to the model. */
+export function effectiveEffort(model: ModelId, effort: EffortLevel | null): EffortLevel | undefined {
+  const info = MODELS.find((m) => m.id === model)
+  return info?.defaultEffort && effort ? effort : undefined
+}
 
 export const DEFAULT_MODEL: ModelId = 'claude-opus-5-5'
 
@@ -86,6 +105,8 @@ export interface Chat {
   topicId: string | null
   title: string
   model: ModelId
+  /** Reasoning effort chosen for this chat; null leaves it to the model's default. Local, never synced. */
+  effort: EffortLevel | null
   /** Provider-specific session handle (Agent SDK session id). */
   providerSessionId: string | null
   /** Working directory for the provider session. Null means the chat's own data folder. */
@@ -144,6 +165,8 @@ export interface MessageMeta {
   tools?: ToolUseRecord[]
   costUsd?: number
   model?: string
+  /** The effort the reply was produced with, when one was chosen. */
+  effort?: EffortLevel
   /** When a failed reply's prompt was sent again, so it is not offered for retry twice. */
   retriedAt?: string
 }
@@ -486,6 +509,7 @@ export interface SearchResult {
 export interface CreateChatInput {
   topicId?: string | null
   model?: ModelId
+  effort?: EffortLevel | null
   title?: string
 }
 
@@ -493,6 +517,8 @@ export interface UpdateChatInput {
   title?: string
   topicId?: string | null
   model?: ModelId
+  /** null goes back to the model's default. */
+  effort?: EffortLevel | null
   tags?: Tag[]
 }
 

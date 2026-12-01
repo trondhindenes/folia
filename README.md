@@ -139,6 +139,10 @@ artifact toolbar jumps to the file.
   Haiku 4.5) is listed below them while it is still served. New chats start on Opus 5.5; Fable 5.2
   is the deepest reasoner but runs slower and costs twice as much per token, so pick it per chat
   when the problem earns it.
+- **Effort**: the dropdown next to the model sets how much the model reasons before answering,
+  from Low to Max. *Default* leaves it to the model (medium on Opus 5.5 and Haiku 5.5, high on the
+  others); higher is slower and costs more, and pays off on hard research or analysis. It is kept
+  per chat, survives a model switch, and is recorded on each reply. Haiku 4.5 has no effort setting.
 - **Move to a topic**: the topic dropdown in the header. "No topic" puts it in the unfiled group at
   the bottom of the sidebar.
 - **Delete**: hover a chat in the sidebar and click the trash icon. This removes the chat, its

@@ -4,7 +4,13 @@ import { readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import type { Api, ApprovalDecision, ArtifactLink, Chat, Events, FileApproval, ImageAttachment, Message, PublishTarget, QueuedPrompt, Reference, SendMessageInput, SendResult, StoredImage } from '@ai-chat-tool/protocol'
-import { SUMMARY_ARTIFACT_NAME } from '@ai-chat-tool/protocol'
+import { SUMMARY_ARTIFACT_NAME, effectiveEffort } from '@ai-chat-tool/protocol'
+
+/** Recorded on the reply so it is visible later which effort produced it. */
+function effortMeta(chat: Chat): { effort?: NonNullable<ReturnType<typeof effectiveEffort>> } {
+  const effort = effectiveEffort(chat.model, chat.effort)
+  return effort ? { effort } : {}
+}
 import { openDb } from './db'
 import * as topics from './repos/topics'
 import * as chats from './repos/chats'
@@ -336,6 +342,7 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): Ipc
             chatId: chat.id,
             cwd: chat.workingDir ?? chatDir(chat.id),
             model: chat.model,
+            effort: effectiveEffort(chat.model, chat.effort),
             sessionId: chat.providerSessionId,
             history,
             userText: input.text,
@@ -376,7 +383,7 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): Ipc
         const finished = messages.finishMessage(db, assistantMessage.id, {
           content: result.text || streamed,
           status: 'complete',
-          meta: { artifacts: written, costUsd: result.costUsd, model: chat.model, ...(tools.length ? { tools } : {}) }
+          meta: { artifacts: written, costUsd: result.costUsd, model: chat.model, ...effortMeta(chat), ...(tools.length ? { tools } : {}) }
         })
         emit('message:activity', { chatId: chat.id, messageId: assistantMessage.id, activity: null })
         emit('message:updated', { message: finished })
@@ -401,7 +408,7 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): Ipc
           content: streamed,
           status: cancelled ? 'complete' : 'error',
           error: cancelled ? null : (err as Error).message,
-          meta: { artifacts: written, model: chat.model, ...(tools.length ? { tools } : {}) }
+          meta: { artifacts: written, model: chat.model, ...effortMeta(chat), ...(tools.length ? { tools } : {}) }
         })
         emit('message:activity', { chatId: chat.id, messageId: assistantMessage.id, activity: null })
         emit('message:updated', { message: finished })

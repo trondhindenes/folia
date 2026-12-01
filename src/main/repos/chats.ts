@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { rmSync } from 'node:fs'
-import type { Chat, ChatMetadata, ChatSharing, CreateChatInput, UpdateChatInput } from '@ai-chat-tool/protocol'
+import type { Chat, ChatMetadata, ChatSharing, CreateChatInput, EffortLevel, UpdateChatInput } from '@ai-chat-tool/protocol'
 import { DEFAULT_MODEL } from '@ai-chat-tool/protocol'
 import { now, type Db } from '../db'
 import { chatDir } from '../storage/paths'
@@ -11,6 +11,7 @@ interface Row {
   topic_id: string | null
   title: string
   model: Chat['model']
+  effort: EffortLevel | null
   provider_session_id: string | null
   working_dir: string | null
   metadata: string
@@ -27,6 +28,7 @@ function toChat(db: Db, r: Row): Chat {
     topicId: r.topic_id,
     title: r.title,
     model: r.model,
+    effort: r.effort ?? null,
     providerSessionId: r.provider_session_id,
     workingDir: r.working_dir,
     sharedAt: r.shared_at,
@@ -63,12 +65,13 @@ export function createChat(db: Db, input: CreateChatInternal): Chat {
   const id = input.id ?? randomUUID()
   const ts = now()
   db.prepare(
-    'INSERT INTO chats (id, topic_id, title, model, provider_session_id, working_dir, metadata, shared_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO chats (id, topic_id, title, model, effort, provider_session_id, working_dir, metadata, shared_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
     id,
     input.topicId ?? null,
     input.title ?? 'New chat',
     input.model ?? DEFAULT_MODEL,
+    input.effort ?? null,
     input.providerSessionId ?? null,
     input.workingDir ?? null,
     JSON.stringify(input.metadata ?? {}),
@@ -84,11 +87,12 @@ export function updateChat(db: Db, id: string, input: UpdateChatInput): Chat {
   const existing = getChat(db, id)
   if (!existing) throw new Error(`Chat ${id} not found`)
   db.prepare(
-    'UPDATE chats SET title = ?, topic_id = ?, model = ?, updated_at = ? WHERE id = ?'
+    'UPDATE chats SET title = ?, topic_id = ?, model = ?, effort = ?, updated_at = ? WHERE id = ?'
   ).run(
     input.title?.trim() || existing.title,
     input.topicId === undefined ? existing.topicId : input.topicId,
     input.model ?? existing.model,
+    input.effort === undefined ? existing.effort : input.effort,
     now(),
     id
   )
