@@ -1,14 +1,17 @@
-// Documents a chat can read but does not own: another chat's artifact, or a file on this
-// computer. Local only, like bookmarks - nothing here is published to the sync server,
+// Documents a chat can read but does not own: another chat's artifact or whole transcript, or a
+// file on this computer. Local only, like bookmarks - nothing here is published to the sync server,
 // because neither a local path nor another chat's id means anything on someone else's machine.
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { basename, dirname, isAbsolute } from 'node:path'
 import { homedir } from 'node:os'
-import type { Reference, ReferenceSource } from '@ai-chat-tool/protocol'
+import { tagLabel, type Reference, type ReferenceSource } from '@ai-chat-tool/protocol'
 import { now, type Db } from '../db'
 import { checkReadable, pageOf, renderDocument, renderText, searchIn, type DocumentText, type PageOptions, type RenderedDocument } from '../documents'
 import { listArtifacts, readArtifact } from './artifacts'
+import { getChat } from './chats'
+import { listMessages } from './messages'
+import { getTopic } from './topics'
 
 interface Row {
   id: string
@@ -23,13 +26,20 @@ interface Row {
 }
 
 function toSource(r: Row): ReferenceSource {
-  return r.kind === 'artifact'
-    ? { kind: 'artifact', chatId: r.source_chat_id ?? '', name: r.name ?? '' }
-    : { kind: 'file', path: r.path ?? '' }
+  if (r.kind === 'artifact') return { kind: 'artifact', chatId: r.source_chat_id ?? '', name: r.name ?? '' }
+  if (r.kind === 'chat') return { kind: 'chat', chatId: r.source_chat_id ?? '' }
+  return { kind: 'file', path: r.path ?? '' }
 }
 
-const refKey = (s: ReferenceSource): string =>
-  s.kind === 'artifact' ? `artifact:${s.chatId}/${s.name}` : `file:${s.path}`
+function refKey(s: ReferenceSource): string {
+  if (s.kind === 'artifact') return `artifact:${s.chatId}/${s.name}`
+  if (s.kind === 'chat') return `chat:${s.chatId}`
+  return `file:${s.path}`
+}
+
+function sourceChatId(s: ReferenceSource): string | null {
+  return s.kind === 'file' ? null : s.chatId
+}
 
 /** Shorten a path for display the way a shell prompt would. */
 export function displayPath(p: string): string {
@@ -50,6 +60,12 @@ function resolveOrigin(db: Db, source: ReferenceSource): { origin: string; avail
     // Names are stored already normalised, so the index row is enough - no need to read the file.
     const found = listArtifacts(db, source.chatId).some((a) => a.name === source.name)
     return { origin: found ? `from "${title}"` : `deleted from "${title}"`, available: found }
+  }
+  if (source.kind === 'chat') {
+    const chat = getChat(db, source.chatId)
+    if (!chat) return { origin: 'chat no longer exists', available: false }
+    const topic = chat.topicId ? getTopic(db, chat.topicId) : null
+    return { origin: topic ? `whole chat, in "${topic.name}"` : 'whole chat', available: true }
   }
   try {
     statSync(source.path)
@@ -98,7 +114,7 @@ function insert(db: Db, chatId: string, source: ReferenceSource, label: string):
     id,
     chatId,
     source.kind,
-    source.kind === 'artifact' ? source.chatId : null,
+    sourceChatId(source),
     source.kind === 'artifact' ? source.name : null,
     source.kind === 'file' ? source.path : null,
     label,
@@ -109,7 +125,7 @@ function insert(db: Db, chatId: string, source: ReferenceSource, label: string):
     id,
     chat_id: chatId,
     kind: source.kind,
-    source_chat_id: source.kind === 'artifact' ? source.chatId : null,
+    source_chat_id: sourceChatId(source),
     name: source.kind === 'artifact' ? source.name : null,
     path: source.kind === 'file' ? source.path : null,
     label,
@@ -142,6 +158,15 @@ export function addArtifactReference(db: Db, chatId: string, sourceChatId: strin
   return existing(db, chatId, source) ?? insert(db, chatId, source, uniqueLabel(db, chatId, artifact.name, hint))
 }
 
+export function addChatReference(db: Db, chatId: string, sourceChatId: string): Reference {
+  if (sourceChatId === chatId) throw new Error('A chat cannot reference itself')
+  const chat = getChat(db, sourceChatId)
+  if (!chat) throw new Error('That chat no longer exists')
+  const source: ReferenceSource = { kind: 'chat', chatId: sourceChatId }
+  const topic = chat.topicId ? getTopic(db, chat.topicId) : null
+  return existing(db, chatId, source) ?? insert(db, chatId, source, uniqueLabel(db, chatId, chat.title, topic?.name ?? 'chat'))
+}
+
 export function removeReference(db: Db, chatId: string, id: string): void {
   db.prepare('DELETE FROM chat_refs WHERE chat_id = ? AND id = ?').run(chatId, id)
 }
@@ -169,6 +194,11 @@ async function openReference(
     return { ok: false, error: known ? `No reference named "${label}". Available: ${known}` : 'This chat has no references.' }
   }
   const source = toSource(row)
+  if (source.kind === 'chat') {
+    const doc = renderChat(db, source.chatId)
+    if (!doc) return { ok: false, error: `${row.label} is no longer available; that chat was deleted.` }
+    return { ok: true, label: row.label, doc }
+  }
   if (source.kind === 'artifact') {
     const artifact = readArtifact(db, source.chatId, source.name)
     if (!artifact) return { ok: false, error: `${row.label} is no longer available; the source chat or artifact was deleted.` }
@@ -195,4 +225,48 @@ export async function readReference(db: Db, chatId: string, label: string, opts:
 export async function searchReference(db: Db, chatId: string, label: string, query: string, sheet?: string): Promise<ReferenceContent> {
   const opened = await openReference(db, chatId, label)
   return opened.ok ? searchIn(opened.doc, opened.label, query, sheet) : opened
+}
+
+/**
+ * Another chat as one text document: a header, its SUMMARY.md first when there is one (so the
+ * first page is usually enough), then every turn in order, then the names of its artifacts.
+ * Rendered fresh on every read so the reference follows the chat as it continues.
+ */
+export function renderChat(db: Db, chatId: string): RenderedDocument | null {
+  const chat = getChat(db, chatId)
+  if (!chat) return null
+  const topic = chat.topicId ? getTopic(db, chat.topicId) : null
+  const tags = [...chat.inheritedTags, ...chat.tags].map(tagLabel)
+  const artifacts = listArtifacts(db, chatId)
+  const out: string[] = [`# Chat: ${chat.title}`, '']
+  if (topic) out.push(`Topic: ${topic.name}`)
+  if (tags.length) out.push(`Tags: ${tags.join(', ')}`)
+  out.push(`Started ${chat.createdAt}, last active ${chat.updatedAt}`, '')
+
+  const summary = artifacts.find((a) => a.name.toLowerCase() === 'summary.md')
+  const summaryText = summary ? readArtifact(db, chatId, summary.name)?.content.trim() : ''
+  if (summaryText) out.push('## Summary (from its SUMMARY.md)', '', summaryText, '')
+
+  out.push('## Transcript', '')
+  const msgs = listMessages(db, chatId)
+  if (msgs.length === 0) out.push('(no messages yet)', '')
+  for (const m of msgs) {
+    const who = m.role === 'user' ? (m.meta.author ? `User (${m.meta.author})` : 'User') : 'Assistant'
+    out.push(`### ${who}, ${m.createdAt}`, '')
+    const images = m.meta.images?.length ?? 0
+    if (images) out.push(`[${images} image${images === 1 ? '' : 's'} attached, not included]`)
+    for (const t of m.meta.tools ?? []) out.push(`[${t.name}: ${t.detail}]`)
+    if (m.meta.artifacts?.length) out.push(`[wrote ${m.meta.artifacts.join(', ')}]`)
+    const text = m.content.trim()
+    if (text) out.push(text)
+    if (m.status === 'streaming') out.push('[reply still being written]')
+    if (m.status === 'error') out.push(`[reply failed${m.error ? `: ${m.error}` : ''}]`)
+    out.push('')
+  }
+
+  if (artifacts.length) {
+    out.push('## Artifacts in that chat', '', ...artifacts.map((a) => `- ${a.name}`), '')
+    out.push('Only names are listed here; the user can attach an artifact as its own reference if you need to read it.')
+  }
+  return renderText(out.join('\n'))
 }

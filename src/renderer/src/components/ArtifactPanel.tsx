@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, CloudUpload, ExternalLink, Eye, FilePlus2, FileText, Folder, FolderOpen, Link2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { BookOpen, CloudUpload, ExternalLink, Eye, FilePlus2, FileText, Folder, FolderOpen, Link2, MessageSquare, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import type { ArtifactWithContent } from '@ai-chat-tool/protocol'
 import { useStore } from '../store'
 import { Markdown } from './Markdown'
@@ -98,14 +98,14 @@ function ContextSection({ chatId, shared }: { chatId: string; shared: boolean })
       </div>
       {refs.length === 0 ? (
         <p className="text-xs text-muted">
-          Nothing referenced. Add another chat&apos;s artifact or a file on this computer for the assistant to read.
+          Nothing referenced. Add another chat, one of its artifacts, or a file on this computer for the assistant to read.
         </p>
       ) : (
         <ul className="flex flex-col gap-1">
           {refs.map((r) => (
             <li key={r.id} className="group flex items-center gap-2 text-xs">
-              <span className="flex shrink-0" title={r.source.kind === 'artifact' ? "Another chat's artifact, read live" : 'A file on this computer'}>
-                {r.source.kind === 'artifact' ? <Link2 size={12} className="text-muted" /> : <FileText size={12} className="text-muted" />}
+              <span className="flex shrink-0" title={REF_KIND[r.source.kind].title}>
+                <RefIcon kind={r.source.kind} />
               </span>
               <span className={cx('min-w-0 truncate', !r.available && 'text-red-700 line-through')} title={r.label}>
                 {r.label}
@@ -131,6 +131,18 @@ function ContextSection({ chatId, shared }: { chatId: string; shared: boolean })
       )}
     </div>
   )
+}
+
+const REF_KIND = {
+  artifact: { title: "Another chat's artifact, read live" },
+  chat: { title: 'Another chat, the whole conversation, read live' },
+  file: { title: 'A file on this computer' }
+} as const
+
+function RefIcon({ kind }: { kind: keyof typeof REF_KIND }) {
+  if (kind === 'chat') return <MessageSquare size={12} className="text-muted" />
+  if (kind === 'artifact') return <Link2 size={12} className="text-muted" />
+  return <FileText size={12} className="text-muted" />
 }
 
 /**

@@ -611,6 +611,12 @@ export function registerIpc({ getWindow, settings, search, sync }: IpcDeps): Ipc
         emit('references:changed', { chatId })
         return ref
       },
+      addChat: (chatId, sourceChatId) => {
+        if (!chats.getChat(db, chatId)) throw new Error('Chat not found')
+        const ref = references.addChatReference(db, chatId, sourceChatId)
+        emit('references:changed', { chatId })
+        return ref
+      },
       remove: (chatId, id) => {
         references.removeReference(db, chatId, id)
         emit('references:changed', { chatId })

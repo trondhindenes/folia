@@ -97,6 +97,7 @@ interface State {
   unlink(link: ArtifactLink): Promise<void>
   addFileReferences(chatId: string): Promise<void>
   addArtifactReference(chatId: string, source: { chatId: string; name: string }): Promise<void>
+  addChatReference(chatId: string, sourceChatId: string): Promise<void>
   removeReference(chatId: string, id: string): Promise<void>
   openReferencePicker(chatId: string | null): void
   setDraft(chatId: string, update: (cur: Draft) => Draft): void
@@ -437,6 +438,15 @@ export const useStore = create<State>((set, get) => ({
     try {
       const ref = await window.api.references.addArtifact(chatId, source)
       get().setNotice({ text: `Added ${ref.label} as context` })
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
+  },
+
+  async addChatReference(chatId, sourceChatId) {
+    try {
+      const ref = await window.api.references.addChat(chatId, sourceChatId)
+      get().setNotice({ text: `Added the chat ${ref.label} as context` })
     } catch (err) {
       set({ error: (err as Error).message })
     }

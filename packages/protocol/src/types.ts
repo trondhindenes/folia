@@ -172,14 +172,18 @@ export interface Bookmark {
 }
 
 /**
- * Where a reference points. Artifact references resolve through the artifacts repo on every
- * read, so they always see the source chat's current content rather than a snapshot.
+ * Where a reference points. Artifact and chat references resolve through the repos on every
+ * read, so they always see the source chat's current content rather than a snapshot. A chat
+ * reference is the whole transcript of another chat.
  */
-export type ReferenceSource = { kind: 'artifact'; chatId: string; name: string } | { kind: 'file'; path: string }
+export type ReferenceSource =
+  | { kind: 'artifact'; chatId: string; name: string }
+  | { kind: 'chat'; chatId: string }
+  | { kind: 'file'; path: string }
 
 /**
- * A document a chat can read but does not own: another chat's artifact, or a file on this
- * computer. Strictly local, never synced - a path means nothing on someone else's machine.
+ * A document a chat can read but does not own: another chat's artifact or whole transcript, or
+ * a file on this computer. Strictly local, never synced - a path means nothing on someone else's machine.
  */
 export interface Reference {
   id: string
@@ -688,6 +692,8 @@ export interface Api {
     /** Opens a file picker; resolves to the references added, or an empty list if cancelled. */
     addFiles(chatId: string): Promise<Reference[]>
     addArtifact(chatId: string, source: { chatId: string; name: string }): Promise<Reference>
+    /** The whole transcript of another chat, read live. */
+    addChat(chatId: string, sourceChatId: string): Promise<Reference>
     remove(chatId: string, id: string): Promise<void>
   }
   /** Files the assistant is waiting for permission to read. */

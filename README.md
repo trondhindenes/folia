@@ -9,6 +9,7 @@ Claude Agent SDK.
 - **Artifacts**: the assistant writes and edits markdown documents alongside the chat; you can edit them too.
 - **Topics**: folders of chats with shared tags, a standing system prompt and default sharing.
 - **Research**: web search and fetch with cited sources, image input, and reading your own files (text, `.docx`, Excel) after you approve each file or folder.
+- **Build on earlier work**: attach another chat, one of its artifacts or a file as read-only context, found by title, topic or tag.
 - **Reading mode** with bookmarks, a one-click chat summary, and `/claude-import` to turn a Claude Code session into a chat.
 - **Full-text search** (Cmd+K) over messages and artifacts, using a local Typesense engine.
 
@@ -144,6 +145,14 @@ artifact toolbar jumps to the file.
 - **Properties**: the info button under the title shows metadata such as the origin of an
   imported Claude Code session, its working directory, creation time and the chat id.
 - **Images**: paste, drop or attach up to eight images per message.
+- **Context from elsewhere**: the plus under *Context* in the artifact panel attaches something
+  the assistant can read but not change: another chat (the whole conversation), one of another
+  chat's artifacts, or a file on this computer. Find the chat by title, by its topic, or by tag
+  (`#travel`); each result shows which topic it is in. References are read live on every turn, so
+  a referenced chat that keeps going is seen as it is now. The assistant gets a list of what is
+  attached and reads a reference only when the question needs it, a page at a time; a referenced
+  chat's `SUMMARY.md`, when it has one, comes first. References stay on this computer and are
+  never synced.
 - **Queued prompts**: you can keep typing while a reply streams. Pressing Enter parks the message
   behind the running reply — it shows as a dimmed bubble marked "Queued" and starts on its own
   when the reply finishes. Hover it and click the × to drop one. Stop (the square button) ends
